@@ -1,0 +1,47 @@
+# Локальный раннер. Запуск: m-runner start
+control_plane: http://127.0.0.1:7331
+token_file: .m-factory/runner.token
+data_directory: .m-factory/runner
+slots: 2
+# labels: []
+
+# Раннеру нужен токен аккаунта раннера для каждого хостинга, с которым он работает:
+# GITEA_TOKEN (gitea.handle в control plane) и/или GITHUB_TOKEN (github.handle).
+# Аккаунт имеет право записи в репозитории, но не может пушить в защищённые ветки
+# и мержить в них. Шаг получает только токен хостинга своей задачи, а Git использует
+# его только для репозитория задачи. Каждый прогон сначала проверяет, что не может
+# пушить в целевую ветку и мержить в неё, и останавливается, если может.
+# Проверка: m-runner check --repo owner/name [--forge github].
+
+# Переменные из окружения раннера, которые передаются каждому шагу.
+env: [ANTHROPIC_API_KEY]
+
+# Дать шагам доступ к вашему домашнему каталогу, чтобы инструменты могли
+# использовать уже выполненный вход. Только для вашей собственной машины.
+# login: true
+
+# Добавьте этот блок, чтобы запускать каждую задачу в защищённом временном
+# контейнере Docker. Укажите runtime: runsc, чтобы запускать контейнеры под gVisor в Linux.
+# Образы M-Factory не публикуются: адреса ghcr.io ниже — только образцы имени.
+# Соберите образ сами из deploy/kubernetes/runner.Dockerfile, запушьте его в свой
+# реестр и укажите здесь.
+# docker:
+#   image: ghcr.io/codedone-organization/m-factory-runner:latest
+#   runtime: ""
+#   network: ""
+#   proxy_url: ""
+#   memory: "4g"
+#   cpus: 2
+#   pids_limit: 512
+#   env: [ANTHROPIC_API_KEY]
+#   harnesses: []
+
+# Добавьте этот блок, чтобы сделать раннер для Kubernetes. Все переменные
+# из Secret передаются шагам.
+# kubernetes:
+#   context: my-cluster
+#   namespace: m-factory
+#   image: ghcr.io/codedone-organization/m-factory-runner@sha256:0000000000000000000000000000000000000000000000000000000000000000
+#   proxy_url: http://egress-proxy:3128
+#   secret: m-factory-agent
+#   allowed_hosts: []

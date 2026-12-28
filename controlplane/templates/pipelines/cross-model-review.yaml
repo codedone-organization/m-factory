@@ -1,0 +1,25 @@
+# Ревью другой моделью: дополняет пайплайн default с одним агентом отдельным шагом
+# review на модели другого семейства и шагом revise, чтобы ревьюер не оценивал
+# собственные слепые пятна.
+#
+# Добавьте как `cross-model-review:` в `pipelines:` в factory/factory.yaml (или скопируйте
+# в factory/pipelines/cross-model-review.yaml) и выполните `m-factory reload`.
+# Нужен CLI `codex` на раннерах (или переключитесь на `harness: agy` с моделью
+# Gemini, например `gemini-4-neon-high`).
+description: Реализация агентом по умолчанию, ревью в Codex, исправления, публикация и merge gate.
+extends: default
+
+steps:
+  - name: review
+    after: implement
+    timeout: 15m
+    harness: codex
+    model: gpt-5-codex
+    run: review.sh
+
+  - name: revise
+    after: implement
+    run: revise.sh
+
+  - name: merge
+    run: m-runner merge --require-gate

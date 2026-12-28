@@ -1,0 +1,19 @@
+# Exclude VCS, local secrets, runtime state, build outputs, and JS dependencies
+# from Docker build contexts. Tracked controlplane/web/dist stays included.
+.git
+.github
+.env
+.env.*
+.m-factory
+bin
+dist
+target
+*.db
+*.db-shm
+*.db-wal
+error.log
+controlplane/web/node_modules
+**/node_modules
+**/__pycache__
+*.docx
+*.html

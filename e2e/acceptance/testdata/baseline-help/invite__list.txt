@@ -1,0 +1,11 @@
+List pending invites
+
+Usage:
+  m-factory invite list [flags]
+
+Flags:
+  -h, --help   help for list
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

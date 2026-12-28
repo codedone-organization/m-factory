@@ -1,0 +1,11 @@
+Revoke a pending invite
+
+Usage:
+  m-factory invite revoke <id> [flags]
+
+Flags:
+  -h, --help   help for revoke
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

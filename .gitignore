@@ -1,0 +1,12 @@
+/bin/
+/.factory/
+/.m-factory/*
+!/.m-factory/merge-policy.md
+*.tmp
+__pycache__/
+*.py[cod]
+controlplane/web/node_modules/
+!controlplane/web/dist/
+!controlplane/web/dist/**
+/log/
+.idea/

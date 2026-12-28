@@ -1,0 +1,16 @@
+# Written by m-factory init and m-factory factory upgrade.
+# Hashes of shipped factory files as last installed, used to tell edited files from out-of-date ones.
+files:
+    agents/implement.md: sha256:16431861ea4b28ca75b2bebf716761bb234feae142aa8ead4b2b6e01cc3e8a4d
+    agents/merge-gate.md: sha256:5f1a5b7d2ce49ffd030084d83fd2b16ed3d8046cd4aa6e451c9e0f57689ec3ae
+    agents/publish.md: sha256:54c2b7a4a3907b999f4280b4b815da460b4f90808bf243206b09c0639ed61be4
+    agents/review.md: sha256:78a415ad8393958a927860780aeb2d0869097a3c918844603c1639a6c2309fdc
+    agents/revise.md: sha256:6fa2fedfd113efec4bf5b91cc27cba2a63a52f46830a3f11b3a06283efc7d97c
+    factory.yaml: sha256:70c4bde960bef44aae5705fd932258ebe65501f208ca2e9765107b722e5631f8
+    prompts/merge-policy.md: sha256:17d0c9f841845861e3e3ede6eff372279bc953b50551ce98d850a0c078d35b38
+    prompts/rules.md: sha256:7296e60358389383b6378ddbcc3bd38848466aff35dfe5d090c880ffafd20caf
+    scripts/checkout.sh: sha256:ec09ef05e37e3e83a7f59d61cf602e025e12eb11edc21658b517f01ad8d43018
+    scripts/merge-gate.sh: sha256:d2cf16026fd2161e9c09caadd300379ddb97214cdc5c96e8d715c80a01ed6732
+    scripts/publish.sh: sha256:a3eb8846d035da07ff30b727b60e2062087a3f1aa6e755b5d0d566d7bacff8c7
+    scripts/review.sh: sha256:9173b621297223f06b70a34e6199bbfd1408124057840442a54727a1f4515330
+    scripts/revise.sh: sha256:88ddc7813b48cde12701ef5fc2af15c0c5b16ef55e634c8e49c9c916ec5557dd

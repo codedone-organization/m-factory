@@ -1,0 +1,39 @@
+# Процесс RSI (Recursive Self-Improvement) в режиме наблюдения: дополняет default
+# свежим ревью только для чтения и проходом revise (пропускаются, если правило
+# остановки не оставило коммитов), ставит лейбл `RSI` после publish, запускает
+# merge-gate и ВСЕГДА оставляет pull request открытым для человека, даже при
+# `gitea.auto_merge: true`.
+#
+# Добавьте как `rsi-observe:` в `pipelines:` в factory/factory.yaml (или скопируйте
+# в factory/pipelines/rsi-observe.yaml) вместе с controlplane/templates/automations/rsi-nightly.md
+# в factory/automations/, затем выполните `m-factory reload`.
+description: Тик RSI со свежим ревью только для чтения, лейблом RSI и merge-gate в режиме наблюдения только с PR.
+extends: default
+
+steps:
+  - name: review
+    after: implement
+    timeout: 15m
+    run: |
+      base_ref="${M_FACTORY_BASE_REF:-origin/HEAD}"
+      if [ "$(git rev-list --count "$base_ref..HEAD")" -gt 0 ]; then
+        review.sh
+      fi
+
+  - name: revise
+    after: implement
+    run: |
+      if [ -f "$M_FACTORY_DIR/review.json" ]; then
+        revise.sh
+      fi
+
+  - name: label-rsi
+    after: publish
+    run: |
+      base_ref="${M_FACTORY_BASE_REF:-origin/HEAD}"
+      if [ "$(git rev-list --count "$base_ref..HEAD")" -gt 0 ]; then
+        m-runner pr label RSI --color 0e8a16 --description "Recursive self-improvement"
+      fi
+
+  - name: merge
+    run: M_FACTORY_AUTO_MERGE=false m-runner merge --require-gate

@@ -1,0 +1,182 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.6
+          cache: true
+          cache-dependency-path: '**/go.sum'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.2
+          cache: npm
+          cache-dependency-path: controlplane/web/package-lock.json
+      - name: Test Kubernetes deployment safety
+        run: python3 -m unittest discover -s deploy/kubernetes -p 'test_*.py'
+      - name: Test Cloud Run packaging safety
+        run: python3 -m unittest discover -s deploy/cloudrun -p 'test_*.py'
+      - name: Test scripts
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Confirm toolchain
+        run: test "$(go env GOVERSION)" = "go1.26.6"
+      - name: Install frontend dependencies
+        working-directory: controlplane/web
+        run: npm ci
+      - name: Test frontend
+        working-directory: controlplane/web
+        run: npm test
+      - name: Build frontend
+        working-directory: controlplane/web
+        run: npm run build
+      - name: Check tracked frontend is current
+        run: |
+          git diff --exit-code -- controlplane/web/dist
+          test -z "$(git status --porcelain --untracked-files=all -- controlplane/web/dist)"
+      - name: Check Go formatting
+        shell: bash
+        run: |
+          gofmt -l $(git ls-files '*.go') | tee /tmp/unformatted-go-files
+          test ! -s /tmp/unformatted-go-files
+      - name: List Go modules
+        shell: bash
+        run: |
+          # The root has no go.mod: every Go step runs in each module of go.work.
+          # Fail here rather than let a broken go.work skip the checks.
+          modules="$(go list -m -f '{{.Dir}}' | xargs -n1 basename | sort | tr '\n' ' ')"
+          test "$modules" = "controlplane e2e runner shared " || { echo "go.work lists [$modules], want [controlplane e2e runner shared]" >&2; exit 1; }
+          echo "GO_MODULES=$modules" >> "$GITHUB_ENV"
+      - name: Check go.mod files are tidy
+        shell: bash
+        run: for module in $GO_MODULES; do (cd "$module" && go mod download && go mod tidy -diff); done
+      - name: Run Go vet
+        shell: bash
+        run: for module in $GO_MODULES; do (cd "$module" && go vet ./...); done
+      - name: Run staticcheck
+        shell: bash
+        run: for module in $GO_MODULES; do (cd "$module" && go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...); done
+      - name: Run Go tests with the race detector
+        shell: bash
+        run: for module in $GO_MODULES; do (cd "$module" && go test -race ./...); done
+      - name: Rerun the module boundary and documentation tests without the cache
+        # They read go list output, go.mod files and docs outside the e2e module,
+        # which the restored test cache does not track.
+        working-directory: e2e
+        run: go test -race -count=1 ./boundaries/... ./examples/...
+      - name: Build m-factory and m-runner
+        shell: bash
+        run: |
+          mkdir -p bin
+          go build -trimpath -ldflags="-X main.version=ci" -o bin/m-factory ./controlplane
+          go build -trimpath -ldflags="-X main.version=ci" -o bin/m-runner ./runner
+          test "$(bin/m-factory version)" = "ci"
+          test "$(bin/m-runner version)" = "ci"
+
+  macos:
+    name: macOS checks
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.6
+          cache: true
+          cache-dependency-path: '**/go.sum'
+      - name: Confirm toolchain
+        run: test "$(go env GOVERSION)" = "go1.26.6"
+      - name: List Go modules
+        shell: bash
+        run: |
+          # The root has no go.mod: every Go step runs in each module of go.work.
+          # Fail here rather than let a broken go.work skip the checks.
+          modules="$(go list -m -f '{{.Dir}}' | xargs -n1 basename | sort | tr '\n' ' ')"
+          test "$modules" = "controlplane e2e runner shared " || { echo "go.work lists [$modules], want [controlplane e2e runner shared]" >&2; exit 1; }
+          echo "GO_MODULES=$modules" >> "$GITHUB_ENV"
+      - name: Run Go tests with the race detector
+        shell: bash
+        run: for module in $GO_MODULES; do (cd "$module" && go test -race ./...); done
+      - name: Rerun the module boundary and documentation tests without the cache
+        # They read go list output, go.mod files and docs outside the e2e module,
+        # which the restored test cache does not track.
+        working-directory: e2e
+        run: go test -race -count=1 ./boundaries/... ./examples/...
+      - name: Build m-factory and m-runner
+        shell: bash
+        run: |
+          mkdir -p bin
+          go build -trimpath -ldflags="-X main.version=ci" -o bin/m-factory ./controlplane
+          go build -trimpath -ldflags="-X main.version=ci" -o bin/m-runner ./runner
+          test "$(bin/m-factory version)" = "ci"
+          test "$(bin/m-runner version)" = "ci"
+
+  postgres:
+    name: PostgreSQL 16 tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: m_factory
+          POSTGRES_PASSWORD: m_factory
+          POSTGRES_DB: m_factory_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.6
+          cache: true
+          cache-dependency-path: '**/go.sum'
+      - name: Run Go tests against PostgreSQL 16 with race detector
+        env:
+          TEST_POSTGRES_URL: postgres://m_factory:m_factory@127.0.0.1:5432/m_factory_test?sslmode=disable
+        working-directory: controlplane
+        run: go test -race ./tickets/... ./server/...
+
+  check:
+    name: check
+    if: always()
+    needs:
+      - linux
+      - macos
+      - postgres
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every platform check
+        env:
+          LINUX_RESULT: ${{ needs.linux.result }}
+          MACOS_RESULT: ${{ needs.macos.result }}
+          POSTGRES_RESULT: ${{ needs.postgres.result }}
+        run: |
+          test "$LINUX_RESULT" = success
+          test "$MACOS_RESULT" = success
+          test "$POSTGRES_RESULT" = success

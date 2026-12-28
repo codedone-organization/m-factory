@@ -1,0 +1,103 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/codedone-organization/m-factory/controlplane/factory"
+	"github.com/codedone-organization/m-factory/shared/protocol"
+)
+
+func TestPresetsEqualComparesGateValues(t *testing.T) {
+	makePreset := func(gate *protocol.Gate) factory.Preset {
+		return factory.Preset{
+			Name:        "deploy",
+			Description: "Deploy.",
+			Steps: []protocol.Step{
+				{Name: "checkout", Run: "checkout.sh"},
+				{Name: "approve", Gate: gate},
+				{Name: "finish", Run: "finish.sh"},
+			},
+		}
+	}
+
+	a := makePreset(&protocol.Gate{Message: "Promote?", TimeoutMillis: (24 * time.Hour).Milliseconds(), Details: "smoke.md"})
+	b := makePreset(&protocol.Gate{Message: "Promote?", TimeoutMillis: (24 * time.Hour).Milliseconds(), Details: "smoke.md"})
+	if !presetsEqual(a, b) {
+		t.Fatal("distinct *protocol.Gate pointers with equal values should compare equal")
+	}
+
+	c := makePreset(&protocol.Gate{Message: "Promote now?", TimeoutMillis: (24 * time.Hour).Milliseconds(), Details: "smoke.md"})
+	if presetsEqual(a, c) {
+		t.Fatal("presetsEqual failed to detect gate message change")
+	}
+
+	d := makePreset(&protocol.Gate{Message: "Promote?", TimeoutMillis: (12 * time.Hour).Milliseconds(), Details: "smoke.md"})
+	if presetsEqual(a, d) {
+		t.Fatal("presetsEqual failed to detect gate timeout change")
+	}
+
+	e := makePreset(&protocol.Gate{Message: "Promote?", TimeoutMillis: (24 * time.Hour).Milliseconds(), Details: "other.md"})
+	if presetsEqual(a, e) {
+		t.Fatal("presetsEqual failed to detect gate details change")
+	}
+
+	f := makePreset(nil)
+	if presetsEqual(a, f) {
+		t.Fatal("presetsEqual failed to detect gate vs nil gate difference")
+	}
+}
+
+func TestListPresetsIncludesGateOnStepView(t *testing.T) {
+	loaded := &factory.Factory{
+		Presets: map[string]factory.Preset{
+			"deploy": {
+				Name:        "deploy",
+				Description: "Deploy with gate.",
+				Steps: []protocol.Step{
+					{Name: "checkout", Run: "checkout.sh"},
+					{
+						Name: "approve-prod",
+						Gate: &protocol.Gate{
+							Message:       "Promote to production?",
+							TimeoutMillis: (24 * time.Hour).Milliseconds(),
+							Details:       "smoke.md",
+						},
+					},
+					{Name: "deploy-prod", Run: "deploy.sh prod"},
+				},
+			},
+		},
+	}
+
+	srv := &Server{
+		presets: presetViews(loaded),
+		factory: loaded,
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/presets", nil)
+	rec := httptest.NewRecorder()
+	srv.listPresets(rec, req, "tok")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	var resp struct {
+		Presets []presetView `json:"presets"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(resp.Presets) != 1 || len(resp.Presets[0].Steps) != 3 {
+		t.Fatalf("presets = %+v", resp.Presets)
+	}
+	gateStep := resp.Presets[0].Steps[1]
+	if gateStep.Name != "approve-prod" || gateStep.Run != "" || gateStep.Gate == nil {
+		t.Fatalf("gateStep = %+v", gateStep)
+	}
+	if gateStep.Gate.Message != "Promote to production?" || gateStep.Gate.TimeoutMillis != (24*time.Hour).Milliseconds() || gateStep.Gate.Details != "smoke.md" {
+		t.Fatalf("gateStep.Gate = %+v", gateStep.Gate)
+	}
+}

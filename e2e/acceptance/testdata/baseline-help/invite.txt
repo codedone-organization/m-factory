@@ -1,0 +1,18 @@
+Manage team invitations
+
+Usage:
+  m-factory invite [command]
+
+Available Commands:
+  create      Create a targeted invite and print its one-time URL
+  list        List pending invites
+  revoke      Revoke a pending invite
+
+Flags:
+  -h, --help   help for invite
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+
+Use "m-factory invite [command] --help" for more information about a command.
+exit=0

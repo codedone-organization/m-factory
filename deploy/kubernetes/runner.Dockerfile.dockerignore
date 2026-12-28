@@ -1,0 +1,9 @@
+.git
+.m-factory
+bin
+**/node_modules
+**/auth.json
+**/*.key
+
+**/gha-creds-*.json
+**/release.json

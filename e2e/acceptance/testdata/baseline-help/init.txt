@@ -1,0 +1,15 @@
+Create the default M-Factory configuration in a directory, the current one by default
+
+Usage:
+  m-factory init [directory] [flags]
+
+Flags:
+      --gitea-url string   the Gitea instance jobs work on, such as https://gitea.example.com (default http://localhost:3000)
+      --handle string      Gitea login of the runner account, which pushes and opens pull requests
+  -h, --help               help for init
+      --login              configure runner.yaml with env: [] and login: true to use a local CLI login
+      --repo strings       Gitea repository to allow, as owner/name (repeatable)
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

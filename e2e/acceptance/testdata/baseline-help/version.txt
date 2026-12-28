@@ -1,0 +1,11 @@
+Print the M-Factory version
+
+Usage:
+  m-factory version [flags]
+
+Flags:
+  -h, --help   help for version
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

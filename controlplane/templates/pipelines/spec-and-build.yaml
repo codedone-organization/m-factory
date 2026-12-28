@@ -1,0 +1,24 @@
+# Спецификация с gate (шлюзом утверждения) человеком: до написания кода готовит
+# черновик спецификации, ждёт, пока человек её утвердит (на время ожидания слот
+# раннера освобождается), затем выполняет шаги default: implement, publish,
+# merge-gate и merge.
+#
+# Добавьте как `spec-and-build:` в `pipelines:` в factory/factory.yaml (или скопируйте
+# этот файл в factory/pipelines/spec-and-build.yaml), скопируйте
+# controlplane/templates/pipelines/agents/spec.md в factory/agents/spec.md и выполните
+# `m-factory reload`.
+description: Подготовить спецификацию и дождаться утверждения человеком, прежде чем реализовать изменение и открыть pull request.
+extends: default
+
+steps:
+  - name: spec
+    before: implement
+    timeout: 15m
+    agent: spec
+
+  - name: approve-spec
+    before: implement
+    gate:
+      message: Утвердить эту спецификацию и начать реализацию?
+      details: spec.md
+      timeout: 72h

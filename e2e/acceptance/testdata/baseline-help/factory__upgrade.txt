@@ -1,0 +1,12 @@
+Upgrade shipped factory files without overwriting your edits
+
+Usage:
+  m-factory factory upgrade [flags]
+
+Flags:
+      --force   overwrite edited files with the shipped versions
+  -h, --help    help for upgrade
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

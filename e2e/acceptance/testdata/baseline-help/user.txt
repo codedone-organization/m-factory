@@ -1,0 +1,19 @@
+Manage team members
+
+Usage:
+  m-factory user [command]
+
+Available Commands:
+  disable     Disable a team member and revoke all their sessions
+  enable      Re-enable a disabled team member
+  list        List team members
+  set-role    Change a team member's role (admin, member, or viewer)
+
+Flags:
+  -h, --help   help for user
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+
+Use "m-factory user [command] --help" for more information about a command.
+exit=0

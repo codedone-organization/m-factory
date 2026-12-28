@@ -1,0 +1,200 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: m-factory-runner
+  namespace: m-factory-system
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: m-factory-runner
+  namespace: m-factory-runners
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get, list, watch, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [create, get]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [m-factory-agent]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [m-factory-egress]
+    verbs: [get]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    resourceNames: [agent-isolation, proxy-isolation]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: m-factory-runner
+  namespace: m-factory-runners
+subjects:
+  - kind: ServiceAccount
+    name: m-factory-runner
+    namespace: m-factory-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: m-factory-runner
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: m-factory-runtime-reader
+rules:
+  - apiGroups: [node.k8s.io]
+    resources: [runtimeclasses]
+    resourceNames: [gvisor]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: m-factory-runtime-reader
+subjects:
+  - kind: ServiceAccount
+    name: m-factory-runner
+    namespace: m-factory-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: m-factory-runtime-reader
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: m-factory-cluster-access
+  namespace: m-factory-system
+data:
+  kubeconfig: |
+    apiVersion: v1
+    kind: Config
+    clusters:
+      - name: in-cluster
+        cluster:
+          server: https://kubernetes.default.svc
+          certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    users:
+      - name: runner
+        user:
+          tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    contexts:
+      - name: in-cluster
+        context:
+          cluster: in-cluster
+          user: runner
+          namespace: m-factory-runners
+    current-context: in-cluster
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: m-factory-runner-config
+  namespace: m-factory-system
+data:
+  # deploy.py replaces image with the release's runner digest. The Secret
+  # m-factory-agent in m-factory-runners must hold GITEA_TOKEN and/or GITHUB_TOKEN (the runner account's on each code host) and these variables.
+  runner.yaml: |
+    control_plane: http://m-factory-control-plane.m-factory-system.svc:7341
+    token_file: /etc/m-factory/token/token
+    data_directory: /var/lib/m-factory-runner
+    slots: 4
+
+    kubernetes:
+      context: in-cluster
+      kubeconfig: /etc/m-factory/cluster/kubeconfig
+      namespace: m-factory-runners
+      image: "m-factory-runner@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      secret: m-factory-agent
+      proxy_url: http://m-factory-egress:3128
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: m-factory-runner
+  namespace: m-factory-system
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: m-factory-runner
+  template:
+    metadata:
+      labels:
+        app: m-factory-runner
+    spec:
+      serviceAccountName: m-factory-runner
+      # Time to report running work, so the tickets continue on the next runner.
+      terminationGracePeriodSeconds: 90
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: runner
+          image: m-factory-control-plane
+          command: [m-runner]
+          args: [start, --config=/etc/m-factory/config/runner.yaml]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+              ephemeral-storage: 1Gi
+            limits:
+              cpu: 500m
+              memory: 1Gi
+              ephemeral-storage: 1Gi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/m-factory/config
+              readOnly: true
+            - name: cluster-access
+              mountPath: /etc/m-factory/cluster
+              readOnly: true
+            - name: token
+              mountPath: /etc/m-factory/token
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/m-factory-runner
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: m-factory-runner-config
+        - name: cluster-access
+          configMap:
+            name: m-factory-cluster-access
+        - name: token
+          secret:
+            secretName: m-factory-runner-token
+            defaultMode: 0440
+        - name: data
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi

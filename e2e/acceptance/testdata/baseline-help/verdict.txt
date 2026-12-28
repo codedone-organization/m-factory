@@ -1,0 +1,11 @@
+Print the verdict in review.json, inside a step
+
+Usage:
+  m-factory verdict [flags]
+
+Flags:
+  -h, --help   help for verdict
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

@@ -1,0 +1,16 @@
+Manage the operator's Kubernetes runner
+
+Usage:
+  m-factory kubernetes [command]
+
+Available Commands:
+  install     Install the private gVisor runner namespace and restricted egress proxy
+
+Flags:
+  -h, --help   help for kubernetes
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+
+Use "m-factory kubernetes [command] --help" for more information about a command.
+exit=0

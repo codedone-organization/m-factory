@@ -1,0 +1,18 @@
+[Unit]
+Description=M-Factory control plane
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=m-factory
+Group=m-factory
+Environment=HOME=/home/m-factory
+WorkingDirectory=/home/m-factory
+EnvironmentFile=-/etc/m-factory/control-plane.env
+ExecStart=/usr/local/bin/m-factory start
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

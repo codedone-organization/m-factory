@@ -1,0 +1,12 @@
+Ask the control plane's GET /readyz whether it is up and its database answers. It finds the control plane from server.listen in config.yaml (or --config), else from the address a running control plane recorded next to it. Exits 0 when ready and 1 when not, with the reason on stderr.
+
+Usage:
+  m-factory healthcheck [flags]
+
+Flags:
+  -h, --help         help for healthcheck
+      --url string   control plane URL (default $M_FACTORY_URL or from config.yaml)
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

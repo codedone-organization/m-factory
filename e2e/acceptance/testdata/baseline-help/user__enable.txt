@@ -1,0 +1,11 @@
+Re-enable a disabled team member
+
+Usage:
+  m-factory user enable <id-or-gitea-login> [flags]
+
+Flags:
+  -h, --help   help for enable
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

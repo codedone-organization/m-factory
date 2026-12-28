@@ -1,0 +1,39 @@
+Assign work to coding agents and track every run
+
+Usage:
+  m-factory [command]
+
+Core Commands:
+  init        Create the default M-Factory configuration in a directory, the current one by default
+  reload      Reload config.yaml and the factory on a running control plane
+  runner      Run agents for a control plane
+  start       Start the M-Factory control plane
+
+Administration Commands:
+  factory     Inspect and upgrade factory files
+  healthcheck Check that the control plane on this machine is ready (for container health checks)
+  invite      Manage team invitations
+  kubernetes  Manage the operator's Kubernetes runner
+  token       Manage tokens for developers and runners
+  user        Manage team members
+  version     Print the M-Factory version
+
+Pipeline Step Helpers:
+  agent       Run one of the factory's agents inside a step
+  agent-log   Run an agent and print its progress as readable lines
+  gate        Validate and print the decision in merge-gate.json, inside a step
+  merge       Have the control plane merge the job's pull request once its checks pass, inside a step
+  pr          Open, read or label the job's pull request, inside a step
+  push        Push the job's branch to origin, inside a step
+  verdict     Print the verdict in review.json, inside a step
+
+Additional Commands:
+  completion  Generate the autocompletion script for the specified shell
+  help        Help about any command
+
+Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+  -h, --help            help for m-factory
+
+Use "m-factory [command] --help" for more information about a command.
+exit=0

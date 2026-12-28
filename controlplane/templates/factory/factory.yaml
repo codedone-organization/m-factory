@@ -1,0 +1,43 @@
+# Все пайплайны этой фабрики описаны в этом файле.
+schema_version: "1"
+
+pipelines:
+  default:
+    # Разовая задача: клонировать репозиторий, поручить агенту изменение, затем открыть
+    # pull request и запустить merge gate. Если auto_merge хостинга включён (gitea.auto_merge
+    # или github.auto_merge), pull request с низким риском мержится, когда его проверки пройдут. Каждая задача использует
+    # этот пайплайн, если не указан другой.
+    #
+    # Шаг либо выполняет shell (run:), либо запускает одного из агентов из factory/agents
+    # (agent:). Шаги выполняются по порядку в одной рабочей копии, и первый упавший
+    # шаг завершает задачу. Скрипты из factory/scripts доступны через PATH.
+    description: Клонировать репозиторий, поручить агенту изменение, открыть pull request и запустить merge gate. Если auto_merge хостинга включён, PR мержится после прохождения проверок.
+    timeout: 60m
+
+    steps:
+      - name: checkout
+        timeout: 5m
+        run: checkout.sh
+
+      - name: implement
+        agent: implement
+
+      # Пушит ветку, затем запускает agents/publish.md, чтобы открыть pull request.
+      # Если хостинг отклоняет push, задача завершается ошибкой. Задача без коммитов ничего не пушит.
+      - name: publish
+        timeout: 10m
+        run: publish.sh
+
+      # Запускает agents/merge-gate.md: он оценивает итоговый diff по политике merge
+      # команды и пишет merge-gate.json: approve (низкий риск) или human_review.
+      - name: merge-gate
+        timeout: 10m
+        run: merge-gate.sh
+
+      # Публикует оценку merge gate в pull request и передаёт её control plane,
+      # который мержит PR, только если auto_merge хостинга включён, merge gate утвердил
+      # его с низким риском и все проверки прошли. Это код, а не агент. Шаг
+      # завершается сразу, поэтому раннер никогда не ждёт CI.
+      - name: merge
+        timeout: 5m
+        run: m-runner merge --without-review --require-gate

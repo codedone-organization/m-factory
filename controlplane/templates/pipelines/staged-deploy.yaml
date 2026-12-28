@@ -1,0 +1,47 @@
+# Поэтапное развёртывание на выделенных раннерах: выполняется только на раннерах
+# с меткой `deploy`, чтобы production-учётные данные были изолированы от раннеров,
+# которые пишут код. Выгружает именно смерженный коммит ($M_FACTORY_MERGE_SHA при
+# запуске через on_merge), развёртывает его на staging и проводит smoke-тест,
+# останавливается на gate утверждения человеком, затем продвигает этот
+# зафиксированный коммит в production.
+#
+# Добавьте как `staged-deploy:` в `pipelines:` в factory/factory.yaml (или скопируйте
+# в factory/pipelines/staged-deploy.yaml), добавьте свои скрипты deploy.sh и
+# smoke-test.sh в factory/scripts/ и выполните `m-factory reload`.
+description: Развернуть смерженный коммит на staging, проверить его smoke-тестом и после утверждения человеком продвинуть в production.
+runs_on: [deploy]
+timeout: 30m
+
+inputs:
+  environment:
+    description: Начальное окружение развёртывания до продвижения в production
+    default: staging
+
+steps:
+  - name: checkout
+    timeout: 5m
+    run: |
+      checkout.sh
+      git checkout --detach "${M_FACTORY_MERGE_SHA:-origin/HEAD}"
+
+  - name: deploy-staging
+    timeout: 10m
+    run: deploy.sh "$M_FACTORY_INPUT_ENVIRONMENT"
+
+  - name: smoke-staging
+    timeout: 5m
+    run: smoke-test.sh "$M_FACTORY_INPUT_ENVIRONMENT" > "$M_FACTORY_DIR/smoke.md"
+
+  - name: approve-production
+    gate:
+      message: Продвинуть этот релиз в production?
+      details: smoke.md
+      timeout: 24h
+
+  - name: deploy-production
+    timeout: 10m
+    run: deploy.sh production
+
+  - name: smoke-production
+    timeout: 5m
+    run: smoke-test.sh production

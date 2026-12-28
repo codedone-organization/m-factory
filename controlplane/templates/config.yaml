@@ -1,0 +1,64 @@
+server:
+  listen: 127.0.0.1:7331
+  # public_url: https://m-factory.example.com
+  # Относительные пути отсчитываются от каталога этого файла. M-Factory хранит
+  # своё состояние в .m-factory/, который init добавляет в .gitignore.
+  database: .m-factory/tickets.db
+  factory: factory
+  default_pipeline: default
+  run_timeout: 60m
+  # tls_cert: /etc/m-factory/tls.crt
+  # tls_key: /etc/m-factory/tls.key
+
+# Экземпляр Gitea, с которым работают задачи. Control plane (управляющий сервер)
+# входит с GITEA_TOKEN из своего окружения от имени аккаунта из списка разрешённых
+# для merge в каждой защищённой ветке. Раннеры используют свой GITEA_TOKEN для
+# аккаунта handle, который не должен иметь права ни пушить в защищённые ветки,
+# ни мержить в них. M-Factory проверяет оба условия и отказывается запускать
+# задачи на ветке, которая их не выполняет. См. docs/gitea.md.
+gitea:
+  url: http://localhost:3000
+  handle: m-factory-bot
+  repositories: []
+  # Автоматически мержить pull request с низким риском, когда проверки прошли,
+  # merge-gate утвердил, а настроенный шаг review (если есть) принял изменение.
+  # Укажите false для режима наблюдения (merge-gate по-прежнему комментирует
+  # свой вердикт, но не мержит).
+  auto_merge: true
+  # Число автоматических повторов PR Steward, когда pull request не проходит CI
+  # или получает конфликт merge (0 отключает, максимум 10).
+  steward_retries: 2
+  # ca_file: /etc/m-factory/gitea-ca.pem   # для экземпляра за частным CA
+
+# Репозитории на GitHub (github.com или GitHub Enterprise Server), рядом с Gitea.
+# Control plane входит с GITHUB_TOKEN из своего окружения от имени аккаунта merger,
+# которому защита ветки разрешает обновлять её. Раннеры используют свой GITHUB_TOKEN
+# для аккаунта handle: он не должен быть админом и не должен иметь права обновлять
+# защищённую ветку (ruleset «Restrict updates» без обхода для него или «Restrict who
+# can push» без него в списке). Имя owner/name не может повторять репозиторий из
+# gitea.repositories. Задачи из GitHub issues не запускаются. См. docs/github.md.
+# github:
+#   # url: https://ghe.example.com   # только для GHES; по умолчанию https://github.com
+#   handle: m-factory-bot
+#   repositories: [owner/name]
+#   auto_merge: true
+#   steward_retries: 2
+#   # ca_file: /etc/m-factory/ghe-ca.pem
+
+# Запуск задач из issue в Gitea по лейблу. Выключено, пока не задан allowed_users.
+# Читает и комментирует с GITEA_TOKEN control plane. См. docs/gitea-issues.md.
+# gitea_issues:
+#   label: m-factory
+#   allowed_users: [<ваш логин в Gitea>]
+#   # repositories: [owner/name]   # необязательно; подмножество gitea.repositories
+#   # pipeline: default            # необязательно; по умолчанию server.default_pipeline
+#   # in_progress_label: in-progress
+#   poll_seconds: 60
+#   max_jobs_per_hour: 10
+
+#   max_jobs_per_hour: 20
+
+# Отправлять одно JSON-сообщение в webhook (например, входящий webhook Slack),
+# когда задача открывает pull request, который ждёт человека, или завершается ошибкой.
+# notify:
+#   webhook: https://hooks.slack.com/services/...

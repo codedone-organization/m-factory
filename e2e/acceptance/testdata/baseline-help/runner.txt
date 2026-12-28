@@ -1,0 +1,17 @@
+Run agents for a control plane
+
+Usage:
+  m-factory runner [command]
+
+Available Commands:
+  check       Run one step that reaches a repository, to prove this runner works
+  start       Start taking work from the control plane
+
+Flags:
+  -h, --help   help for runner
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+
+Use "m-factory runner [command] --help" for more information about a command.
+exit=0

@@ -1,0 +1,42 @@
+package runner
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestExecuteUsesOnlyTheGivenEnvironment(t *testing.T) {
+	t.Setenv("M_FACTORY_PARENT_SECRET", "must-not-leak")
+	var stdout bytes.Buffer
+	_, err := Execute(t.Context(), Options{
+		Environment:   []string{"PATH=" + os.Getenv("PATH"), "GITEA_TOKEN=for-the-agent", "GIT_CONFIG_COUNT=1"},
+		Prompt:        testPrompt,
+		Command:       Command{Name: "plan", Args: []string{"/bin/sh", "-c", "cat >/dev/null; env"}, Timeout: testTimeout},
+		Directory:     newGitRepository(t),
+		DataDirectory: t.TempDir(),
+		Stdout:        &stdout,
+		Stderr:        io.Discard,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := stdout.String()
+	if strings.Contains(output, "must-not-leak") {
+		t.Fatalf("parent environment leaked: %s", output)
+	}
+	for _, want := range []string{"GITEA_TOKEN=for-the-agent", "GIT_CONFIG_COUNT=1", "M_FACTORY_RUN_ID="} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("missing %s in: %s", want, output)
+		}
+	}
+}
+
+func TestSanitizedEnvironmentRemovesRepositoryOverrides(t *testing.T) {
+	joined := strings.Join(SanitizedEnvironment([]string{"PATH=/bin", "GIT_DIR=/other", "GIT_WORK_TREE=/other", "GIT_CONFIG_KEY_0=x", "GITEA_TOKEN=kept"}), "\n")
+	if joined != "PATH=/bin\nGITEA_TOKEN=kept" {
+		t.Fatalf("environment = %q", joined)
+	}
+}

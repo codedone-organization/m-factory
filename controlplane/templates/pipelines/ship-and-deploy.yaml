@@ -1,0 +1,14 @@
+# Поставка и развёртывание: выполняет процесс default (код и merge-gate), затем,
+# когда pull request смержен, автоматически запускает пайплайн `staged-deploy`
+# как связанную дочернюю задачу.
+#
+# Добавьте `ship-and-deploy:` и `staged-deploy:` в `pipelines:` в
+# factory/factory.yaml (или скопируйте оба файла в factory/pipelines/) и
+# выполните `m-factory reload`.
+description: Процесс default с написанием кода и автоматический запуск staged-deploy, когда pull request смержен.
+extends: default
+
+on_merge:
+  pipeline: staged-deploy
+  vars:
+    environment: staging

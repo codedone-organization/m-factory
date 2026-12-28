@@ -1,0 +1,13 @@
+# Процесс только с PR (режим наблюдения): выполняет все шаги default — написание
+# кода, публикацию и merge-gate, — публикует комментарий merge-gate и лейбл результата
+# в Gitea и ВСЕГДА оставляет pull request открытым для человека, даже если
+# в config.yaml включён `gitea.auto_merge: true`.
+#
+# Добавьте как `pr-only-observe:` в `pipelines:` в factory/factory.yaml (или скопируйте
+# в factory/pipelines/pr-only-observe.yaml) и выполните `m-factory reload`.
+description: Процесс default и проверки merge-gate в режиме наблюдения; pull request всегда остаётся открытым для человека.
+extends: default
+
+steps:
+  - name: merge
+    run: M_FACTORY_AUTO_MERGE=false m-runner merge --without-review --require-gate

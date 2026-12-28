@@ -1,0 +1,22 @@
+import { t } from "./i18n.js";
+
+export class SignedOutError extends Error {
+  constructor() { super(t("Войдите, чтобы продолжить.")); this.name = "SignedOutError"; }
+}
+
+export async function api(path, { method = "GET", body, signal } = {}) {
+  const response = await fetch(path, {
+    method,
+    signal,
+    headers: { Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if (response.status === 401) throw new SignedOutError();
+  if (!response.ok) {
+    const failure = await response.json().catch(() => ({}));
+    const error = new Error(failure.error || t("Запрос не выполнен ({status})", { status: response.status }));
+    error.status = response.status;
+    throw error;
+  }
+  return response.status === 204 ? null : response.json();
+}

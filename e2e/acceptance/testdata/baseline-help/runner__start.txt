@@ -1,0 +1,11 @@
+Start taking work from the control plane
+
+Usage:
+  m-factory runner start [flags]
+
+Flags:
+  -h, --help   help for start
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

@@ -1,0 +1,13 @@
+Create a token and print it once. By default a token has full operator access, to sign in and use the API and MCP. Use --scope read or --scope run to limit it to reading or running jobs, or --runner for a runner's token, which can only take runs and report on them.
+
+Usage:
+  m-factory token create <name> [flags]
+
+Flags:
+  -h, --help           help for create
+      --runner         make a runner's token, which can only take runs and report on them
+      --scope string   limit an operator token's access: read or run
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

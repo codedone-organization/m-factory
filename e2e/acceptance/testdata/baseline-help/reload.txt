@@ -1,0 +1,13 @@
+Ask a running M-Factory control plane to re-read config.yaml and the factory directory without restarting. By default it finds the control plane from the current configuration directory (or --config) and authenticates using the local database. Pass --url and --token (or set M_FACTORY_URL and M_FACTORY_TOKEN) to reload a remote control plane.
+
+Usage:
+  m-factory reload [flags]
+
+Flags:
+  -h, --help           help for reload
+      --token string   operator API token (default $M_FACTORY_TOKEN or local database)
+      --url string     control plane URL (default $M_FACTORY_URL or from config.yaml)
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

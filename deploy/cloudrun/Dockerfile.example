@@ -1,0 +1,18 @@
+# Example team config image layering your immutable config.yaml and factory/
+# directory onto a versioned M-Factory base image built from
+# deploy/cloudrun/Dockerfile and pushed to your registry.
+#
+# M-Factory container images are not published: the ghcr.io address below is
+# only a placeholder. Build the base image yourself, for example
+#   docker build -f deploy/cloudrun/Dockerfile --build-arg VERSION=v0.5.0 \
+#     -t <your-registry>/m-factory:v0.5.0 .
+# push it to your registry, and put its address in FROM.
+#
+# Never bake secrets (DATABASE_URL, GITEA_TOKEN, Gitea OAuth credentials,
+# or webhook URLs) into this image — inject them via GCP Secret
+# Manager on Cloud Run.
+
+FROM ghcr.io/codedone-organization/m-factory:v0.5.0
+
+COPY --chmod=0644 config.yaml /srv/m-factory/config.yaml
+COPY --chmod=0755 factory/ /srv/m-factory/factory/

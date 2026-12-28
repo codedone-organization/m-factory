@@ -1,0 +1,243 @@
+package ship
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/codedone-organization/m-factory/shared/forge"
+	"github.com/codedone-organization/m-factory/shared/protocol"
+)
+
+// stepGH is the code host as the merge step sees it. calls records each
+// request as "find <branch>", "comments <n>", "comment <n> <body>" or
+// "label <n> +<name>" / "label <n> -<name>".
+type stepGH struct {
+	state    string // "" means there is no pull request
+	head     string // defaults to "sha1"
+	comments []prComment
+	labels   []forge.Label
+	calls    []string
+	findErr  error
+}
+
+func (f *stepGH) FindPR(_ context.Context, branch string) (*forge.PRRef, error) {
+	f.calls = append(f.calls, "find "+branch)
+	if f.findErr != nil {
+		return nil, f.findErr
+	}
+	if f.state == "" {
+		return nil, nil
+	}
+	head := f.head
+	if head == "" {
+		head = "sha1"
+	}
+	return &forge.PRRef{Number: 7, URL: "https://gitea.test/o/r/pulls/7", State: f.state, Head: head, Labels: f.labels}, nil
+}
+
+func (f *stepGH) Comments(_ context.Context, number int) ([]forge.Comment, error) {
+	f.calls = append(f.calls, fmt.Sprintf("comments %d", number))
+	found := []forge.Comment{}
+	for _, comment := range f.comments {
+		if !comment.IsMinimized {
+			found = append(found, forge.Comment{Body: comment.Body})
+		}
+	}
+	return found, nil
+}
+
+func (f *stepGH) PostComment(_ context.Context, number int, body string) error {
+	f.calls = append(f.calls, fmt.Sprintf("comment %d %s", number, body))
+	f.comments = append(f.comments, prComment{Body: body})
+	return nil
+}
+
+func (f *stepGH) EnsureLabel(_ context.Context, name, _, _ string) (forge.Label, error) {
+	return forge.Label{ID: int64(len(name)), Name: name}, nil
+}
+
+func (f *stepGH) AddLabels(_ context.Context, number int, labels ...forge.Label) error {
+	for _, label := range labels {
+		for _, name := range []string{"merge-gate:auto-merge", "merge-gate:human-review", "merge-gate:tripwire", "merge-gate:observe"} {
+			if int64(len(name)) == label.ID {
+				f.calls = append(f.calls, fmt.Sprintf("label %d +%s", number, name))
+			}
+		}
+	}
+	return nil
+}
+
+func (f *stepGH) RemoveLabel(_ context.Context, number int, removed forge.Label) error {
+	for _, label := range f.labels {
+		if label.ID == removed.ID {
+			f.calls = append(f.calls, fmt.Sprintf("label %d -%s", number, label.Name))
+		}
+	}
+	return nil
+}
+
+func control(t *testing.T, review string) string {
+	t.Helper()
+	directory := t.TempDir()
+	if review != "" {
+		if err := os.WriteFile(filepath.Join(directory, ReviewFile), []byte(review), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return directory
+}
+
+func readFile(t *testing.T, directory, name string) string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(directory, name))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(body))
+}
+
+func handedOver(t *testing.T, directory string) *protocol.Ship {
+	t.Helper()
+	body := readFile(t, directory, protocol.ShipFile)
+	if body == "" {
+		return nil
+	}
+	var request protocol.Ship
+	if err := json.Unmarshal([]byte(body), &request); err != nil {
+		t.Fatal(err)
+	}
+	return &request
+}
+
+const accepted = `{"verdict":"accepted","summary":"Fine.","findings":[]}`
+
+func TestMergeHandsAnAcceptedChangeToTheControlPlaneAndEnds(t *testing.T) {
+	directory := control(t, accepted)
+	gh := &stepGH{state: "OPEN"}
+	if err := Merge(t.Context(), MergeOptions{Control: directory, Branch: "m-factory/t_1", AutoMerge: true, Host: gh}); err != nil {
+		t.Fatal(err)
+	}
+	if request := handedOver(t, directory); request == nil || *request != (protocol.Ship{Verdict: Accepted, Head: "sha1"}) {
+		t.Fatalf("ship.json = %+v", request)
+	}
+	if result := readFile(t, directory, "result.md"); result != "Merges once its checks pass: https://gitea.test/o/r/pulls/7" {
+		t.Fatalf("result.md = %q", result)
+	}
+	// The step looks at the pull request once: it never waits on checks.
+	if len(gh.calls) != 1 || !strings.HasPrefix(gh.calls[0], "find m-factory/t_1") {
+		t.Fatalf("calls = %q", gh.calls)
+	}
+}
+
+func TestMergeSaysWhyAPullRequestStaysOpenAndStillHandsItOver(t *testing.T) {
+	for _, test := range []struct {
+		name, review string
+		autoMerge    bool
+		want         protocol.Ship
+		result       string
+	}{
+		{"auto-merge off", accepted, false, protocol.Ship{Verdict: Accepted, Hold: "auto-merge is off"}, "Left open: auto-merge is off."},
+		{"revision needed", `{"verdict":"revision_needed","summary":"x"}`, true, protocol.Ship{Verdict: RevisionNeeded, Hold: "the review still asks for changes"}, "Left open: the review still asks for changes."},
+		{"needs a person", `{"verdict":"human_decision_needed","summary":"Pick a database"}`, true, protocol.Ship{Verdict: HumanDecisionNeeded, Hold: "the review needs a person's decision: Pick a database"}, "Left open: the review needs a person's decision: Pick a database."},
+		{"no review", "", true, protocol.Ship{Hold: ErrNoReview.Error()}, "Left open: the review step wrote no review.json."},
+		{"invalid review", `{"verdict":"maybe"}`, true, protocol.Ship{Hold: `review.json has an unknown verdict "maybe"`}, `Left open: review.json has an unknown verdict "maybe".`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			directory := control(t, test.review)
+			gh := &stepGH{state: "OPEN"}
+			if err := Merge(t.Context(), MergeOptions{Control: directory, Branch: "m-factory/t_1", AutoMerge: test.autoMerge, Host: gh}); err != nil {
+				t.Fatal(err)
+			}
+			// The control plane still watches its checks, so a failed one fails the job.
+			test.want.Head = "sha1"
+			if request := handedOver(t, directory); request == nil || *request != test.want {
+				t.Fatalf("ship.json = %+v, want %+v", request, test.want)
+			}
+			if result := readFile(t, directory, "result.md"); result != test.result+" https://gitea.test/o/r/pulls/7" {
+				t.Fatalf("result.md = %q", result)
+			}
+		})
+	}
+}
+
+func TestMergeWithoutReviewNeedsTheFlag(t *testing.T) {
+	directory := control(t, "")
+	gh := &stepGH{state: "OPEN"}
+	if err := Merge(t.Context(), MergeOptions{Control: directory, Branch: "m-factory/t_1", AutoMerge: true, WithoutReview: true, Host: gh}); err != nil {
+		t.Fatal(err)
+	}
+	request := handedOver(t, directory)
+	if request == nil || *request != (protocol.Ship{WithoutReview: true, Head: "sha1"}) || Blocker(true, *request) != "" {
+		t.Fatalf("ship.json = %+v", request)
+	}
+}
+
+func TestMergeDoesNothingWithoutAPullRequest(t *testing.T) {
+	directory := control(t, accepted)
+	gh := &stepGH{}
+	if err := Merge(t.Context(), MergeOptions{Control: directory, Branch: "m-factory/t_1", AutoMerge: true, Host: gh}); err != nil {
+		t.Fatal(err)
+	}
+	if request := handedOver(t, directory); request != nil {
+		t.Fatalf("ship.json = %+v", request)
+	}
+	if result := readFile(t, directory, "result.md"); result != "" {
+		t.Fatalf("result.md = %q", result)
+	}
+}
+
+func TestMergeRecordsAPullRequestAPersonAlreadySettled(t *testing.T) {
+	for state, want := range map[string]string{"MERGED": "Merged: ", "CLOSED": "Closed without merging: "} {
+		t.Run(state, func(t *testing.T) {
+			directory := control(t, accepted)
+			gh := &stepGH{state: state}
+			if err := Merge(t.Context(), MergeOptions{Control: directory, Branch: "m-factory/t_1", AutoMerge: true, Host: gh}); err != nil {
+				t.Fatal(err)
+			}
+			if request := handedOver(t, directory); request != nil {
+				t.Fatalf("ship.json = %+v", request)
+			}
+			if result := readFile(t, directory, "result.md"); result != want+"https://gitea.test/o/r/pulls/7" {
+				t.Fatalf("result.md = %q", result)
+			}
+		})
+	}
+}
+
+func TestMergeFailsWhenGiteaCannotBeRead(t *testing.T) {
+	directory := control(t, accepted)
+	gh := &stepGH{state: "OPEN", findErr: errors.New("HTTP 502: Bad Gateway")}
+	err := Merge(t.Context(), MergeOptions{Control: directory, Branch: "m-factory/t_1", AutoMerge: true, Host: gh})
+	if err == nil || !strings.Contains(err.Error(), "Bad Gateway") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// The control plane applies its own gitea.auto_merge, so a step cannot merge
+// what the settings forbid, and only an accepted review may merge.
+func TestBlockerNeedsAutoMergeAndAnAcceptedReview(t *testing.T) {
+	for _, test := range []struct {
+		autoMerge bool
+		request   protocol.Ship
+		want      string
+	}{
+		{true, protocol.Ship{Verdict: Accepted}, ""},
+		{false, protocol.Ship{Verdict: Accepted}, "auto-merge is off"},
+		{true, protocol.Ship{Verdict: Accepted, Hold: "held"}, "held"},
+		{true, protocol.Ship{WithoutReview: true}, ""},
+		{true, protocol.Ship{}, ErrNoReview.Error()},
+		{true, protocol.Ship{Verdict: RevisionNeeded}, "the review still asks for changes"},
+		{true, protocol.Ship{Verdict: HumanDecisionNeeded}, "the review needs a person's decision"},
+		{true, protocol.Ship{Verdict: "maybe"}, "the review needs a person's decision"},
+	} {
+		if got := Blocker(test.autoMerge, test.request); got != test.want {
+			t.Errorf("Blocker(%v, %+v) = %q, want %q", test.autoMerge, test.request, got, test.want)
+		}
+	}
+}

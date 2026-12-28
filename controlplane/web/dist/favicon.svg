@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="tile" x2="0" y2="1">
+      <stop stop-color="#9066ed"/>
+      <stop offset="1" stop-color="#5935b6"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#tile)"/>
+  <path fill="#fff" fill-rule="evenodd" d="
+    M10 49V31L27 20V31L43 20V31H45L46 12H54V49Q54 52 51 52H13Q10 52 10 49Z
+    M16 38H23V45H16Z M29 38H36V45H29Z M42 38H49V45H42Z"/>
+</svg>

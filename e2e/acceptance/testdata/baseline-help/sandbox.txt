@@ -1,0 +1,18 @@
+Usage:
+  m-factory sandbox [command]
+
+Available Commands:
+  docker      
+  prepare     
+  proxy       
+  receive     
+  run         
+
+Flags:
+  -h, --help   help for sandbox
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+
+Use "m-factory sandbox [command] --help" for more information about a command.
+exit=0

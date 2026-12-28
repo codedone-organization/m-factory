@@ -1,0 +1,17 @@
+Inspect and upgrade factory files
+
+Usage:
+  m-factory factory [command]
+
+Available Commands:
+  upgrade     Upgrade shipped factory files without overwriting your edits
+  validate    Check factory files offline without running any steps
+
+Flags:
+  -h, --help   help for factory
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+
+Use "m-factory factory [command] --help" for more information about a command.
+exit=0

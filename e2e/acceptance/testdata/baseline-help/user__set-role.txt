@@ -1,0 +1,11 @@
+Change a team member's role (admin, member, or viewer)
+
+Usage:
+  m-factory user set-role <id-or-gitea-login> <role> [flags]
+
+Flags:
+  -h, --help   help for set-role
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

@@ -1,0 +1,41 @@
+# Параметризованный процесс релиза: показывает обязательные и необязательные входные
+# параметры пайплайна ($M_FACTORY_INPUT_RELEASE_TAG и $M_FACTORY_INPUT_ENVIRONMENT),
+# gate (шлюз утверждения) человеком и шаг `trigger:` посреди пайплайна, который
+# передаёт работу в `staged-deploy` с соответствующими входными параметрами.
+#
+# У `release_tag` нет значения по умолчанию, поэтому его нужно передать через
+# «Новая задача», Run API, MCP или `vars:` автоматизации. Пайплайн с обязательными
+# входными параметрами нельзя указать в server.default_pipeline
+# или gitea_issues.pipeline.
+#
+# Добавьте `release-cut:` и `staged-deploy:` в `pipelines:` в factory/factory.yaml
+# (или скопируйте оба файла в factory/pipelines/) и выполните `m-factory reload`.
+description: Подготовить версионированный релиз по обязательным входным параметрам, дождаться утверждения и запустить staged-deploy.
+timeout: 30m
+
+inputs:
+  release_tag:
+    description: Тег релиза для подготовки (например, v1.4.0)
+  environment:
+    description: Целевое окружение, которое передаётся в staged-deploy
+    default: staging
+
+steps:
+  - name: checkout
+    timeout: 5m
+    run: checkout.sh
+
+  - name: prepare-release
+    timeout: 10m
+    run: |
+      echo "Preparing release $M_FACTORY_INPUT_RELEASE_TAG for $M_FACTORY_INPUT_ENVIRONMENT" > "$M_FACTORY_DIR/release-notes.md"
+      git log -n 20 --oneline >> "$M_FACTORY_DIR/release-notes.md"
+
+  - name: approve-release
+    gate:
+      message: Выпустить этот релиз и запустить staged-deploy?
+      details: release-notes.md
+      timeout: 24h
+
+  - name: start-deploy
+    trigger: staged-deploy

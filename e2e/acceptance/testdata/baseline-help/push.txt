@@ -1,0 +1,11 @@
+Push HEAD to origin and track it. When the push fails, the step fails and says what Gitea answered, and the commits beyond $M_FACTORY_BASE_REF (or origin/HEAD) are saved as change.patch in the control directory, which the job page links to, for git am. A branch with merge commits is saved as one commit of everything it changed, so a merge's conflict resolution is kept.
+
+Usage:
+  m-factory push [flags]
+
+Flags:
+  -h, --help   help for push
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

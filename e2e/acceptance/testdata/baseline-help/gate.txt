@@ -1,0 +1,13 @@
+Validate and print the decision in merge-gate.json, inside a step
+
+Usage:
+  m-factory gate [flags]
+
+Flags:
+      --base string   base ref for tripwire diff checks (default "origin/HEAD")
+  -h, --help          help for gate
+      --tripwire      enforce deterministic tripwire checks on the git diff
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

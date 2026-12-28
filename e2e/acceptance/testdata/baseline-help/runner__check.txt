@@ -1,0 +1,16 @@
+Run one step that reaches a repository with this runner's GITEA_TOKEN or GITHUB_TOKEN, and
+check that the token can neither push to nor merge into the repository's protected default branch.
+
+Usage:
+  m-factory runner check [flags]
+
+Flags:
+      --forge string       the code host the repository lives on: gitea or github (default "gitea")
+      --gitea-url string   the Gitea instance, such as https://gitea.example.com (default $M_FACTORY_GITEA_URL)
+  -h, --help               help for check
+      --repo string        repository to reach, as owner/name
+      --url string         the code host's URL (default $M_FACTORY_FORGE_URL; https://github.com for --forge github)
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

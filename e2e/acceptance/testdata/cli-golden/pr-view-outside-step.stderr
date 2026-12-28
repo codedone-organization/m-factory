@@ -1,0 +1,1 @@
+m-factory: m-factory pr view runs inside a step of a job on a repository, where M_FACTORY_FORGE_URL and M_FACTORY_REPOSITORY are set

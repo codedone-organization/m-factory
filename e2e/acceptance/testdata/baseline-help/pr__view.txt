@@ -1,0 +1,11 @@
+Print the number, url, state (OPEN, CLOSED or MERGED), head commit and labels of the pull request on $M_FACTORY_BRANCH, as JSON. It fails when the branch has none.
+
+Usage:
+  m-factory pr view [flags]
+
+Flags:
+  -h, --help   help for view
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

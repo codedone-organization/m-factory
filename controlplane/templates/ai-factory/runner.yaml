@@ -1,0 +1,43 @@
+# A local runner. Start it with: m-runner start
+control_plane: http://127.0.0.1:7331
+token_file: .m-factory/runner.token
+data_directory: .m-factory/runner
+slots: 2
+# labels: []
+
+# The runner needs GITEA_TOKEN in its environment: a token for the runner
+# account (gitea.handle on the control plane), with write access to the
+# repositories but kept out of every protected branch's push and merge
+# allowlists. Steps get it as GITEA_TOKEN, and Git uses it for the job's
+# repository only. Each run first checks that it cannot push to or merge into
+# the branch it targets, and stops if it can.
+
+# Variables passed from the runner's environment to every step.
+env: []
+
+# Give steps your home directory, so a tool can use a login you already have.
+# This is for your own machine only.
+login: true
+
+# Add this block to run each job in a hardened, ephemeral Docker container.
+# Set runtime: runsc to run containers under gVisor on Linux.
+# docker:
+#   image: ghcr.io/codedone-organization/m-factory-runner:latest
+#   runtime: ""
+#   network: ""
+#   proxy_url: ""
+#   memory: "4g"
+#   cpus: 2
+#   pids_limit: 512
+#   env: [ANTHROPIC_API_KEY]
+#   harnesses: []
+
+# Add this block to make this a Kubernetes runner. Every variable in the
+# Secret reaches the steps.
+# kubernetes:
+#   context: my-cluster
+#   namespace: m-factory
+#   image: ghcr.io/codedone-organization/m-factory-runner@sha256:0000000000000000000000000000000000000000000000000000000000000000
+#   proxy_url: http://egress-proxy:3128
+#   secret: m-factory-agent
+#   allowed_hosts: []

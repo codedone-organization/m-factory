@@ -1,0 +1,10 @@
+Usage:
+  m-factory sandbox proxy [flags]
+
+Flags:
+      --allow strings   Exact HTTPS destinations allowed by the operator
+  -h, --help            help for proxy
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

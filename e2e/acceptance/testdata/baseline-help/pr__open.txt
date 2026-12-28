@@ -1,0 +1,13 @@
+Open a ready-for-review pull request from $M_FACTORY_BRANCH into $M_FACTORY_BASE_BRANCH, or the repository's default branch when that is empty. When the branch already has an open pull request, its title and body are replaced instead. Prints the pull request's URL.
+
+Usage:
+  m-factory pr open [flags]
+
+Flags:
+      --body-file string   a file holding the pull request's description, in Markdown
+  -h, --help               help for open
+      --title string       the pull request's title
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

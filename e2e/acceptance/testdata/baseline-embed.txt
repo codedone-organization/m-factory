@@ -1,0 +1,1 @@
+//go:embed config.yaml runner.yaml all:factory

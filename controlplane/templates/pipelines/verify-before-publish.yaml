@@ -1,0 +1,9 @@
+# Для Go-модуля в корне репозитория. Адаптируйте команду под свой проект.
+description: Запустить тесты Go перед публикацией изменения.
+extends: default
+
+steps:
+  - name: verify
+    before: publish
+    timeout: 10m
+    run: go test ./...

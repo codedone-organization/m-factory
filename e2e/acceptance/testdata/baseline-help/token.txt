@@ -1,0 +1,18 @@
+Manage tokens for developers and runners
+
+Usage:
+  m-factory token [command]
+
+Available Commands:
+  create      Create a token and print it once
+  list        List tokens
+  revoke      Revoke a token and end its sign-ins
+
+Flags:
+  -h, --help   help for token
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+
+Use "m-factory token [command] --help" for more information about a command.
+exit=0

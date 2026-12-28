@@ -1,0 +1,13 @@
+Add a label to the pull request on $M_FACTORY_BRANCH, creating it when the repository has none
+
+Usage:
+  m-factory pr label NAME [flags]
+
+Flags:
+      --color string         the label's color, as six hex digits, when it is created (default "ededed")
+      --description string   the label's description, when it is created
+  -h, --help                 help for label
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

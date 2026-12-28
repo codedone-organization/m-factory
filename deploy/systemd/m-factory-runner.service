@@ -1,0 +1,22 @@
+[Unit]
+Description=M-Factory runner
+After=network-online.target m-factory-control-plane.service
+Wants=network-online.target
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=m-factory
+Group=m-factory
+Environment=HOME=/home/m-factory
+WorkingDirectory=/home/m-factory
+EnvironmentFile=/etc/m-factory/runner.env
+ExecStart=/usr/local/bin/m-runner start
+Restart=always
+RestartSec=5s
+# If the runner crashes, stop the agents it started.
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

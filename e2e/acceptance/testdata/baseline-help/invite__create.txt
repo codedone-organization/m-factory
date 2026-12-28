@@ -1,0 +1,14 @@
+Create a targeted invite and print its one-time URL
+
+Usage:
+  m-factory invite create [flags]
+
+Flags:
+      --email string   verified email address to invite
+      --gitea string   Gitea username to invite
+  -h, --help           help for create
+      --role string    role for the invited user: admin, member, or viewer (default "member")
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

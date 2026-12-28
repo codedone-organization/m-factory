@@ -1,0 +1,11 @@
+Run the agent in $M_FACTORY_DIR/agents/<name>.md on the job's prompt. Its system prompt is where it is working, then prompts/rules.md if there is one, then the agent file's prompt. M_FACTORY_HARNESS and M_FACTORY_MODEL, when set, override the harness and model from the agent file. Progress prints as readable lines, and the tokens and cost the agent reports are recorded. When the agent fails on a provider's usage or rate limit, it waits (as long as the provider asks, or 1, 2, 5, 10, then every 15 minutes) and runs the agent again, until the step's deadline; M_FACTORY_AGENT_LIMIT_RETRY=0 turns this off. It exits with the agent's exit code.
+
+Usage:
+  m-factory agent <name> [flags]
+
+Flags:
+  -h, --help   help for agent
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0

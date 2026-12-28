@@ -1,0 +1,18 @@
+Open, read or label the job's pull request, inside a step
+
+Usage:
+  m-factory pr [command]
+
+Available Commands:
+  label       Add a label to the pull request on $M_FACTORY_BRANCH, creating it when the repository has none
+  open        Open a pull request for $M_FACTORY_BRANCH, or update the one it has
+  view        Print the pull request on $M_FACTORY_BRANCH as JSON
+
+Flags:
+  -h, --help   help for pr
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+
+Use "m-factory pr [command] --help" for more information about a command.
+exit=0

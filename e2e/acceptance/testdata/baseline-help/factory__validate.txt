@@ -1,0 +1,11 @@
+Check the factory from config.yaml, including the default pipeline and automation repositories. Pass a directory to check factory files alone, without loading config.yaml.
+
+Usage:
+  m-factory factory validate [directory] [flags]
+
+Flags:
+  -h, --help   help for validate
+
+Global Flags:
+      --config string   configuration file (default config.yaml or runner.yaml in the current directory)
+exit=0
