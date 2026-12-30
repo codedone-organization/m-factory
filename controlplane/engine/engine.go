@@ -598,7 +598,9 @@ func (e *Engine) Assign(ctx context.Context, runnerName string, harnesses, label
 		steps[index] = preset.EffectiveStep(step)
 	}
 	var checkpoint *protocol.Checkpoint
-	if claim.Run.ResumeFromStep != "" {
+	// A steward run resumes from its pipeline's steward_from on the pushed
+	// branch, with no checkpoint to restore.
+	if claim.Run.ResumeFromStep != "" && claim.Run.CheckpointRunID != "" {
 		checkpoint, err = e.Store.RunCheckpoint(ctx, claim.Run.CheckpointRunID)
 		if err != nil {
 			message := "M-Factory could not load the saved checkpoint for this run."
@@ -829,6 +831,15 @@ func (e *Engine) Complete(ctx context.Context, runID string, completion protocol
 			}
 		}
 	}
+	var rework *tickets.Rework
+	if runStatus == tickets.RunFailed && completion.Rework != nil && checkpoint != nil {
+		if err := loadRunAndTicket(); err != nil {
+			return err
+		}
+		if rework, err = e.planRework(ctx, runFac, loadedTicket, runID, failedStep, *completion.Rework); err != nil {
+			return err
+		}
+	}
 	var stepTriggers []tickets.PendingTrigger
 	var onMergeTriggers []tickets.PendingTrigger
 	wantStepTriggers := len(completion.Triggers) > 0 && (runStatus == tickets.RunSucceeded || runStatus == tickets.RunWaiting)
@@ -856,6 +867,13 @@ func (e *Engine) Complete(ctx context.Context, runID string, completion protocol
 			}
 		}
 		transition := decide(status, report, reason, pr)
+		if rework != nil && transition.State == tickets.StateFailed {
+			return tickets.Transition{
+				State:   tickets.StateWorking,
+				Message: fmt.Sprintf("Step %s sent the job back to step %s.", failedStep, rework.Step),
+				Rework:  rework,
+			}
+		}
 		if transition.State == tickets.StateWaiting {
 			if remainingTimeoutMillis != nil {
 				transition.RemainingTimeoutMillis = remainingTimeoutMillis
@@ -926,6 +944,55 @@ func (e *Engine) Complete(ctx context.Context, runID string, completion protocol
 		e.lookAtConflict(ctx, ticket)
 	}
 	return nil
+}
+
+// MaxReworks bounds how many times a job's steps may send it back to an
+// earlier step before a person writes to it again. Past it the job fails as it
+// would have, so a person decides.
+const MaxReworks = 3
+
+// planRework checks a failed step's request to resume the job from an earlier
+// step. It returns nil, and the job fails as usual, when the pipeline is gone,
+// the step does not come after checkout and before the failed step, is a gate
+// or a trigger, or the job has used its reworks.
+func (e *Engine) planRework(ctx context.Context, fac *factory.Factory, ticket tickets.Ticket, runID, failedStep string, request protocol.Rework) (*tickets.Rework, error) {
+	skip := func(why string) (*tickets.Rework, error) {
+		e.logf("m-factory: job %s run %s: rework to step %q ignored: %s\n", ticket.ID, runID, request.Step, why)
+		return nil, nil
+	}
+	if err := request.Validate(); err != nil {
+		return skip(err.Error())
+	}
+	if fac == nil {
+		return skip("the factory is not configured")
+	}
+	preset, ok := fac.Preset(ticket.Agent)
+	if !ok {
+		return skip(fmt.Sprintf("pipeline %q is not in the factory", ticket.Agent))
+	}
+	target := presetStepIndex(preset.Steps, request.Step)
+	failed := presetStepIndex(preset.Steps, failedStep)
+	checkout := presetStepIndex(preset.Steps, "checkout")
+	switch {
+	case target < 0:
+		return skip("no such step")
+	case target == 0 || (checkout >= 0 && target <= checkout):
+		return skip("the step must come after checkout")
+	case failed < 0 || target >= failed:
+		return skip(fmt.Sprintf("the step must come before the failed step %q", failedStep))
+	case preset.Steps[target].Gate != nil || preset.Steps[target].Trigger != nil:
+		return skip("a gate or trigger step cannot redo work")
+	}
+	used, err := e.Store.ReworksSinceHuman(ctx, ticket.ID)
+	if err != nil {
+		return nil, err
+	}
+	if used >= MaxReworks {
+		return skip(fmt.Sprintf("the job used %d of %d reworks", used, MaxReworks))
+	}
+	body := fmt.Sprintf("%s%d/%d): step %s sent the job back to step %s. Redo that step's work so this is resolved:\n\n%s",
+		tickets.ReworkPrefix, used+1, MaxReworks, failedStep, request.Step, strings.TrimSpace(request.Reason))
+	return &tickets.Rework{Step: request.Step, Body: body}, nil
 }
 
 func presetStepIndex(steps []protocol.Step, name string) int {

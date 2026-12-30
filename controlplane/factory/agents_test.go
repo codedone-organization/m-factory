@@ -66,6 +66,26 @@ func TestStepAgentsIgnoresShellComments(t *testing.T) {
 	}
 }
 
+func TestStepAgentsNamesAnAgentCalledInTwoBranchesOnce(t *testing.T) {
+	factory := &Factory{
+		Files: map[string]string{"scripts/develop.sh": "if [ -n \"$M_FACTORY_DEVELOPER_USER\" ]; then\n" +
+			"  sudo -n -u \"$M_FACTORY_DEVELOPER_USER\" -- /usr/local/bin/m-runner agent developer\n" +
+			"else\n  m-runner agent developer\nfi\nm-runner agent qa\nm-runner agent independent-review\nm-runner agent qa\n"},
+		Agents: map[string]harness.Agent{
+			"developer":          {Name: "developer", Harness: "claude", Model: "haiku"},
+			"qa":                 {Name: "qa", Harness: "claude", Model: "haiku"},
+			"independent-review": {Name: "independent-review", Harness: "claude", Model: "haiku"},
+		},
+	}
+	var names []string
+	for _, agent := range factory.StepAgents(protocol.Step{Run: "develop.sh"}) {
+		names = append(names, agent.Name)
+	}
+	if want := []string{"developer", "qa", "independent-review"}; !slices.Equal(names, want) {
+		t.Fatalf("agents = %v, want %v", names, want)
+	}
+}
+
 func TestStepAgentsAndNeedsRespectOverrides(t *testing.T) {
 	loaded := &Factory{
 		Files: map[string]string{

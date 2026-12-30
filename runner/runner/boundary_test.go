@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/codedone-organization/m-factory/shared/fakeforge"
 	"github.com/codedone-organization/m-factory/shared/forge"
 	"github.com/codedone-organization/m-factory/shared/forgeauth"
 	"github.com/codedone-organization/m-factory/shared/protocol"
+	"github.com/codedone-organization/m-factory/testkit/fakeforge"
 )
 
 func boundaryEnvironment(t *testing.T, fake *fakeforge.Forge, token string) []string {

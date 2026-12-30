@@ -113,18 +113,26 @@ func TestAC005_NoRootTemplatesReferences(t *testing.T) {
 func TestNFR005_NoStalePathsOrNames(t *testing.T) {
 	texts := scanned(t)
 	for what, pattern := range map[string]*regexp.Regexp{
-		"m-factory runner":                    regexp.MustCompile(`m-factory[ \t]+runner`),
-		"internal/controlplane/web":           regexp.MustCompile(`internal/controlplane/web`),
-		"go build ./cmd":                      regexp.MustCompile(`\./cmd/`),
-		"root examples/ path":                 regexp.MustCompile(`(?:^|[^A-Za-z0-9_/.-])(?:\.\./|\./)*examples/`),
-		"internal/e2e (moved to e2e/)":        regexp.MustCompile(`internal/e2e`),
-		"old examples import path":            regexp.MustCompile(`m-factory/examples`),
-		"common module (it is called shared)": regexp.MustCompile(`m-factory/common\b|\bcommon/go\.mod|\./common\b`),
+		"m-factory runner":                      regexp.MustCompile(`m-factory[ \t]+runner`),
+		"internal/controlplane/web":             regexp.MustCompile(`internal/controlplane/web`),
+		"go build ./cmd":                        regexp.MustCompile(`\./cmd/`),
+		"root examples/ path":                   regexp.MustCompile(`(?:^|[^A-Za-z0-9_/.-])(?:\.\./|\./)*examples/`),
+		"internal/e2e (moved to e2e/)":          regexp.MustCompile(`internal/e2e`),
+		"old examples import path":              regexp.MustCompile(`m-factory/examples`),
+		"common module (it is called shared)":   regexp.MustCompile(`m-factory/common\b|\bcommon/go\.mod|\./common\b`),
+		"e2e/features (moved to bdd/features/)": regexp.MustCompile(`e2e/features`),
+		"e2e/bdd_test (replaced by bdd)":        regexp.MustCompile(`e2e/bdd_test`),
+		"shared/fakeforge (now testkit)":        regexp.MustCompile(`shared/fakeforge`),
 	} {
 		var hits []string
 		for _, hit := range grep(texts, pattern) {
 			// The accepted exception of TC-040.
 			if strings.HasPrefix(hit, "stop.sh:") && strings.Contains(hit, "m-factory runner start") {
+				continue
+			}
+			// Design documents record how things were when they were
+			// written (A-9).
+			if strings.HasPrefix(hit, "docs/designs/") && (strings.Contains(what, "e2e/") || strings.Contains(what, "fakeforge")) {
 				continue
 			}
 			if what == "root examples/ path" {
@@ -262,9 +270,11 @@ func TestFR011_ScriptsAndServices(t *testing.T) {
 
 // TC-045 (FR-013, AC-014): CI and Dependabot mention every module. This is a
 // textual check; the green CI run on the pull request is verified by hand.
+// CI must list bdd among the modules
+// and run its scenarios in their own step.
 func TestFR013_CIAndDependabot(t *testing.T) {
 	ci := readRepoFile(t, ".github/workflows/ci.yml")
-	for _, want := range []string{"shared", "controlplane", "runner", "e2e", "m-factory", "m-runner", "staticcheck", "-race", "main.version=ci", "controlplane/web", goVersion} {
+	for _, want := range []string{"shared", "controlplane", "runner", "e2e", "testkit", "bdd controlplane e2e runner shared testkit", "working-directory: bdd", "m-factory", "m-runner", "staticcheck", "-race", "main.version=ci", "controlplane/web", goVersion} {
 		if !strings.Contains(ci, want) {
 			t.Errorf("ci.yml does not mention %q", want)
 		}
@@ -275,7 +285,7 @@ func TestFR013_CIAndDependabot(t *testing.T) {
 		}
 	}
 	dependabot := readRepoFile(t, ".github/dependabot.yml")
-	for _, dir := range []string{"/shared", "/controlplane", "/runner", "/e2e", "/controlplane/web"} {
+	for _, dir := range []string{"/shared", "/controlplane", "/runner", "/e2e", "/testkit", "/bdd", "/controlplane/web"} {
 		single := regexp.MustCompile(`(?m)directory:\s*["']?` + regexp.QuoteMeta(dir) + `["']?\s*$`)
 		listed := regexp.MustCompile(`(?m)^\s*-\s*["']?` + regexp.QuoteMeta(dir) + `["']?\s*$`)
 		if !single.MatchString(dependabot) && !listed.MatchString(dependabot) {

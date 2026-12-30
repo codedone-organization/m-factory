@@ -37,8 +37,8 @@ import (
 )
 
 const (
-	// modulePrefix is the import path of the repository, the parent of the
-	// four modules.
+	// modulePrefix is the import path of the repository, the parent of its
+	// modules.
 	modulePrefix = "github.com/codedone-organization/m-factory"
 	// versionStamp is injected into both binaries with -X main.version.
 	versionStamp = "acceptance-1"
@@ -46,8 +46,13 @@ const (
 	goVersion = "1.26.6"
 )
 
-// productModules are the four modules of the workspace (FR-002, FR-003).
+// productModules are the four modules the product tree moved into (FR-002,
+// FR-003).
 var productModules = []string{"shared", "controlplane", "runner", "e2e"}
+
+// workspaceModules are every module of go.work: the product's, testkit, the
+// code tests share, and bdd, the BDD scenarios.
+var workspaceModules = []string{"shared", "controlplane", "runner", "e2e", "testkit", "bdd"}
 
 var (
 	rootOnce sync.Once

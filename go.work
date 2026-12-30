@@ -3,6 +3,8 @@ go 1.26.6
 use (
 	./controlplane
 	./e2e
+	./bdd
 	./runner
 	./shared
+	./testkit
 )

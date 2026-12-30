@@ -7,6 +7,9 @@
 `factory/pipelines/` и устаревший `factory/presets/` тоже по-прежнему поддерживаются) и выполните
 `m-factory reload`.
 
+Отдельный шаблон [AI Factory](ai-factory-pipeline.md) включает BDD-сценарии,
+утверждение человеком и цикл разработки с QA; `m-factory init` его не устанавливает.
+
 Каждый рецепт в [`controlplane/templates/pipelines/`](../controlplane/templates/pipelines/) автоматически проверяется через
 `factory.Load` в `e2e/examples` (`cd e2e && go test ./examples`).
 
@@ -25,7 +28,7 @@
 | [`staged-deploy.yaml`](../controlplane/templates/pipelines/staged-deploy.yaml) | Поэтапные выкатки с изолированными учётными данными для деплоя | `runs_on: [deploy]`, `inputs:`, `M_FACTORY_MERGE_SHA`, `gate:` | Ваши `deploy.sh` и `smoke-test.sh` в `factory/scripts/` |
 | [`release-cut.yaml`](../controlplane/templates/pipelines/release-cut.yaml) | Параметризованная подготовка релиза с передачей дальше по цепочке | Обязательные и необязательные `inputs:`, `gate:`, шаг `trigger:` | Добавьте также [`staged-deploy.yaml`](../controlplane/templates/pipelines/staged-deploy.yaml) |
 | [`pr-only-observe.yaml`](../controlplane/templates/pipelines/pr-only-observe.yaml) | Особо чувствительные репозитории или пробные прогоны, которые никогда не мержатся автоматически | `extends: default`, переопределение `run:` у шага (`M_FACTORY_AUTO_MERGE=false`) | Нет |
-| [`rsi-observe.yaml`](../controlplane/templates/pipelines/rsi-observe.yaml) | Запланированные такты рекурсивного самоулучшения по одному PR, которые никогда не мержатся автоматически | `extends: default`, условные `review` / `revise`, `label-rsi`, `M_FACTORY_AUTO_MERGE=false` | Скопируйте [`automations/rsi-nightly.md`](../controlplane/templates/automations/rsi-nightly.md) в `factory/automations/` |
+| [`rsi-observe.yaml`](../controlplane/templates/pipelines/rsi-observe.yaml) | Запланированные такты рекурсивного самоулучшения по одному PR, которые никогда не мержатся автоматически | `extends: default`, условные `review` / `revise`, `label-rsi`, `M_FACTORY_AUTO_MERGE=false` | Создайте автоматизацию с пайплайном `rsi-observe` в `factory/automations/` |
 
 Полный синтаксис и правила пайплайнов см. в [Файлы фабрики](factory.md), а настройку
 `.m-factory/merge-policy.md` — в [Политики merge](merge-policies.md).
@@ -162,7 +165,7 @@
 
 ## Процесс рекурсивного самоулучшения (RSI) в режиме наблюдения
 
-**Файл:** [`controlplane/templates/pipelines/rsi-observe.yaml`](../controlplane/templates/pipelines/rsi-observe.yaml) (в паре с [`controlplane/templates/automations/rsi-nightly.md`](../controlplane/templates/automations/rsi-nightly.md))
+**Файл:** [`controlplane/templates/pipelines/rsi-observe.yaml`](../controlplane/templates/pipelines/rsi-observe.yaml)
 
 Расширяет `default` для ограниченных запланированных тактов рекурсивного самоулучшения (Recursive Self-Improvement, см. [RSI.md](../RSI.md)):
 

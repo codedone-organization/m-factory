@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/codedone-organization/m-factory/shared/fakeforge"
 	"github.com/codedone-organization/m-factory/shared/forge"
+	"github.com/codedone-organization/m-factory/testkit/fakeforge"
 )
 
 func parseEnv(t *testing.T, env []string) map[string]string {

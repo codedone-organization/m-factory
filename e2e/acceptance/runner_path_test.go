@@ -25,8 +25,8 @@ import (
 	server "github.com/codedone-organization/m-factory/controlplane/server"
 	mfactorytemplates "github.com/codedone-organization/m-factory/controlplane/templates"
 	"github.com/codedone-organization/m-factory/controlplane/tickets"
-	"github.com/codedone-organization/m-factory/shared/fakeforge"
 	"github.com/codedone-organization/m-factory/shared/protocol"
+	"github.com/codedone-organization/m-factory/testkit/fakeforge"
 )
 
 // safeBuffer collects the control plane's log and the runner's output while

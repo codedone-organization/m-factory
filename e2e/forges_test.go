@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/codedone-organization/m-factory/controlplane/tickets"
-	"github.com/codedone-organization/m-factory/shared/fakeforge"
+	"github.com/codedone-organization/m-factory/testkit/fakeforge"
 )
 
 // A run stops before its first step when the runner's account could change

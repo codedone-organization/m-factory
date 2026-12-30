@@ -24,8 +24,8 @@ import (
 	"github.com/codedone-organization/m-factory/runner/agentrunner"
 	"github.com/codedone-organization/m-factory/runner/config"
 	"github.com/codedone-organization/m-factory/runner/runner"
-	"github.com/codedone-organization/m-factory/shared/fakeforge"
 	"github.com/codedone-organization/m-factory/shared/protocol"
+	"github.com/codedone-organization/m-factory/testkit/fakeforge"
 )
 
 const (

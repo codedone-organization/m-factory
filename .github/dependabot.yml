@@ -6,6 +6,8 @@ updates:
       - /controlplane
       - /runner
       - /e2e
+      - /bdd
+      - /testkit
     schedule:
       interval: weekly
       day: monday

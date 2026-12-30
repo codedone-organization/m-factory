@@ -4,6 +4,7 @@ go 1.26.6
 
 require (
 	github.com/codedone-organization/m-factory/shared v0.0.0-00010101000000-000000000000
+	github.com/codedone-organization/m-factory/testkit v0.0.0-00010101000000-000000000000
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/spf13/cobra v1.10.2
 	go.yaml.in/yaml/v3 v3.0.6
@@ -29,4 +30,7 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/codedone-organization/m-factory/shared => ../shared
+replace (
+	github.com/codedone-organization/m-factory/shared => ../shared
+	github.com/codedone-organization/m-factory/testkit => ../testkit
+)

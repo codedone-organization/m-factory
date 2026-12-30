@@ -61,10 +61,10 @@ local: build
 
 # The recipes below run in every module of go.work: the repository root has no
 # go.mod, so ./... there matches no packages. go-modules prints the module
-# directories and fails unless they are exactly the four modules, so a broken
+# directories and fails unless they are exactly the six modules, so a broken
 # or missing go.work, or GOWORK=off, fails a check instead of skipping it.
 modules := "go list -m -f '{{.Dir}}'"
-expected_modules := "controlplane e2e runner shared"
+expected_modules := "bdd controlplane e2e runner shared testkit"
 
 go-modules:
     #!/usr/bin/env bash
@@ -84,7 +84,15 @@ test:
     #!/usr/bin/env bash
     set -euo pipefail
     modules="$(just go-modules)"
-    while IFS= read -r module; do (cd "$module" && go test -race ./...); done <<< "$modules"
+    while IFS= read -r module; do
+        if [ "$(basename "$module")" = bdd ]; then continue; fi
+        (cd "$module" && go test -race ./...)
+    done <<< "$modules"
+    # bdd runs the product as separate processes built without -race, so the
+    # race detector in the test process would check nothing. -count=1 because
+    # the go test cache does not see changes to the product it builds with an
+    # external command.
+    (cd bdd && go test -count=1 ./...)
     # These tests read what go test cannot see: go list output, go.mod files and
     # the docs outside the e2e module. A cached pass could hide a broken rule or
     # link, so they always run again.

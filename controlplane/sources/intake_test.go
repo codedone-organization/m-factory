@@ -8,8 +8,8 @@ import (
 
 	"github.com/codedone-organization/m-factory/controlplane/factory"
 	"github.com/codedone-organization/m-factory/controlplane/tickets"
-	"github.com/codedone-organization/m-factory/shared/fakeforge"
 	"github.com/codedone-organization/m-factory/shared/forge"
+	"github.com/codedone-organization/m-factory/testkit/fakeforge"
 )
 
 func newIntake(t *testing.T) (*Intake, *fakeforge.Forge) {

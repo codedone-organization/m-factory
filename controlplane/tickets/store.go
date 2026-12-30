@@ -320,6 +320,31 @@ type Transition struct {
 	// Triggers, when set, are persisted in the same transaction as the state
 	// transition for durable child-job creation.
 	Triggers []PendingTrigger
+	// Rework, on a move to working, resumes the job from an earlier step with
+	// the checkpoint of the run that asked for it, and logs why for the next
+	// run. Only CompleteRun applies it.
+	Rework *Rework
+}
+
+// Rework sends a job back to Step, resuming from the checkpoint the ending
+// run saved. Body goes into the job's log, where the next run reads it.
+type Rework struct {
+	Step string
+	Body string
+}
+
+// ReworkPrefix starts every log entry of an automatic rework, so the control
+// plane can count them.
+const ReworkPrefix = "Rework ("
+
+// ReworksSinceHuman counts the automatic reworks logged since a person last
+// wrote to the job, so a pipeline cannot send itself back forever.
+func (s *Store) ReworksSinceHuman(ctx context.Context, ticketID string) (int, error) {
+	var count int
+	err := s.q().QueryRowContext(ctx, `SELECT COUNT(*) FROM ticket_entries WHERE ticket_id=? AND kind=? AND author=? AND body LIKE ?
+		AND id > COALESCE((SELECT MAX(id) FROM ticket_entries WHERE ticket_id=? AND kind IN (?,?,?) AND author<>?),0)`,
+		ticketID, EntryCI, authorMFactory, ReworkPrefix+"%", ticketID, EntryRequest, EntryComment, EntryReview, authorMFactory).Scan(&count)
+	return count, err
 }
 
 // MergeGate is the merge gate's persisted judgment on a ticket's pull request.
@@ -1941,7 +1966,7 @@ var ErrStillWorking = errors.New("the job is still running")
 // as running. The request is logged as a comment from by, so the
 // next run sees it and the lost-runner count starts again.
 func (s *Store) Rerun(ctx context.Context, ticketID, by string) (Ticket, error) {
-	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: "Run the job again."}}, "")
+	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: "Run the job again."}}, "", false)
 }
 
 // RerunFromStep resumes a failed job from fromStep using the checkpoint saved
@@ -1952,7 +1977,18 @@ func (s *Store) RerunFromStep(ctx context.Context, ticketID, by, fromStep string
 	if fromStep == "" {
 		return Ticket{}, ErrInvalidResumeStep
 	}
-	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: fmt.Sprintf("Retry from step %s.", fromStep)}}, fromStep)
+	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: fmt.Sprintf("Retry from step %s.", fromStep)}}, fromStep, false)
+}
+
+// RerunFromStewardStep runs a job with an open pull request again from its
+// pipeline's steward_from step on the pushed branch, as a PR Steward run
+// would, with no checkpoint to restore.
+func (s *Store) RerunFromStewardStep(ctx context.Context, ticketID, by, step string) (Ticket, error) {
+	step = strings.TrimSpace(step)
+	if step == "" {
+		return Ticket{}, ErrInvalidResumeStep
+	}
+	return s.reply(ctx, ticketID, by, TouchRerun, []Comment{{Body: fmt.Sprintf("Retry from step %s on the pushed branch.", step)}}, step, true)
 }
 
 // Comment is one comment to add to a ticket's log. Key, when set, is unique:
@@ -1966,13 +2002,14 @@ type Comment struct {
 // branch. The new run's prompt is the whole log, so it sees them. It returns
 // ErrStillWorking while any run of the ticket is queued or running.
 func (s *Store) Reply(ctx context.Context, ticketID, by string, comments []Comment) (Ticket, error) {
-	return s.reply(ctx, ticketID, by, TouchReply, comments, "")
+	return s.reply(ctx, ticketID, by, TouchReply, comments, "", false)
 }
 
 // reply runs a ticket again and records it as one human touch of kind. When
 // fromStep is non-empty, the next run resumes from the latest failed run's
-// saved checkpoint starting at fromStep.
-func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments []Comment, fromStep string) (Ticket, error) {
+// saved checkpoint starting at fromStep, or, withoutCheckpoint, from fromStep
+// on the pushed branch.
+func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments []Comment, fromStep string, withoutCheckpoint bool) (Ticket, error) {
 	var ticket Ticket
 	err := s.inTx(ctx, func(tx querier) error {
 		var err error
@@ -2007,7 +2044,7 @@ func (s *Store) reply(ctx context.Context, ticketID, by, kind string, comments [
 			return ErrStillWorking
 		}
 		checkpointRunID := ""
-		if fromStep != "" {
+		if fromStep != "" && !withoutCheckpoint {
 			checkpointRunID, _, err = latestCheckpoint(ctx, tx, ticketID)
 			if err != nil {
 				return err
@@ -2619,10 +2656,23 @@ func (s *Store) CompleteRun(ctx context.Context, completion RunCompletion, decid
 				transition.MergeGate = nil
 			}
 		}
+		if transition.Rework != nil && (transition.State != StateWorking || completion.Checkpoint == nil || run.CancelRequested) {
+			return fmt.Errorf("rework of run %s needs a move to working and the run's checkpoint", run.ID)
+		}
 		if err = applyTransition(ctx, tx, ticket, transition, now, terminalRunStatus(status)); err != nil {
 			return err
 		}
-		if transition.State != StateDone && transition.State != StateCancelled {
+		if transition.Rework != nil {
+			if err = insertEntry(ctx, tx, ticket.ID, EntryCI, authorMFactory, transition.Rework.Body, nil, now); err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE tickets SET resume_from_step=?,resume_checkpoint_run=? WHERE id=?`, transition.Rework.Step, run.ID, ticket.ID); err != nil {
+				return err
+			}
+			if err = deleteTicketCheckpoints(ctx, tx, ticket.ID, run.ID); err != nil {
+				return err
+			}
+		} else if transition.State != StateDone && transition.State != StateCancelled {
 			if (status == RunWaiting && transition.State == StateWaiting) ||
 				((status == RunFailed || status == RunTimedOut) && transition.State == StateFailed) {
 				if err = deleteTicketCheckpoints(ctx, tx, ticket.ID, run.ID); err != nil {

@@ -60,11 +60,19 @@ func (f *Factory) StepScripts(step protocol.Step) []StepScript {
 // override applied, so a job can show them before it starts. It reads the
 // step's command and any script from scripts/ that the command names for
 // "m-runner agent <name>", leaving out shell comments. A step that runs no
-// agent, or one M-Factory cannot see into, has none.
+// agent, or one M-Factory cannot see into, has none. Each agent is named once,
+// where it first appears: a script that calls the same agent in two branches,
+// such as develop.sh running the developer as another user or as itself, runs
+// one developer, not two.
 func (f *Factory) StepAgents(step protocol.Step) []protocol.Agent {
 	resolved := f.stepResolvedAgents(step)
 	agents := make([]protocol.Agent, 0, len(resolved))
+	seen := map[string]bool{}
 	for _, agent := range resolved {
+		if seen[agent.Name] {
+			continue
+		}
+		seen[agent.Name] = true
 		agents = append(agents, protocol.Agent{Name: agent.Name, Harness: agent.Harness, Model: agent.Model})
 	}
 	return agents

@@ -26,7 +26,7 @@ M_FACTORY_VERSION=v1.2.3 just build
 Для изменений только в бэкенде, которые не затрагивают фронтенд, отслеживаемые в git
 продакшен-ассеты позволяют собирать напрямую через Go. Корень репозитория — рабочее пространство
 `go.work` без собственного `go.mod`, поэтому собирайте каждый модуль (`shared`, `controlplane`, `runner`,
-`e2e`) или сами бинарники:
+`e2e`, `bdd`, `testkit`) или сами бинарники:
 
 ```sh
 just build-all
@@ -62,7 +62,8 @@ just check
 
 Команда устанавливает зафиксированные зависимости фронтенда, запускает тесты фронтенда, пересобирает встроенные
 ассеты, проверяет `go mod tidy`, выполняет vet и staticcheck, запускает тесты Go с детектором гонок и собирает все
-пакеты Go — в каждом модуле из `go.work`.
+пакеты Go — в каждом модуле из `go.work`. Исключение — BDD-сценарии модуля `bdd`: он запускает продукт
+отдельными процессами, поэтому они идут без `-race` и с `-count=1`.
 
 Есть и узконаправленные команды:
 
@@ -73,6 +74,7 @@ python3 -m unittest discover -s deploy/cloudrun -p 'test_*.py'
 (cd controlplane/web && npm test)
 (cd runner && go test ./runner)
 (cd e2e && go test ./boundaries)
+(cd bdd && go test -count=1 ./...)
 ```
 
 CI требует успешных `check`, `Linux checks`, `macOS checks` и `PostgreSQL 16 tests` на текущей ревизии PR.
@@ -84,9 +86,11 @@ CI требует успешных `check`, `Linux checks`, `macOS checks` и `P
 <a id="tests"></a>
 ## Тесты
 
-Новые тесты используют фиктивную команду `claude` и фиктивный сервер Gitea или GitHub в `shared/fakeforge`, который также отдаёт Git по HTTP. `shared/forge/livecheck` запускает клиент против настоящего Gitea, если задан `LIVE_GITEA_URL`.
+Новые тесты используют фиктивную команду `claude` и фиктивный сервер Gitea или GitHub в `testkit/fakeforge`, который также отдаёт Git по HTTP. `shared/forge/livecheck` запускает клиент против настоящего Gitea, если задан `LIVE_GITEA_URL`.
 `e2e` запускает настоящий control plane и настоящий локальный раннер с поставляемыми
-пайплайнами. `runner/agentrunner/conformance_test.go` запускает один
+пайплайнами. `bdd` выполняет BDD-сценарии из [`bdd/features/`](../bdd/README.md): собирает `m-factory` и
+`m-runner` (или берёт готовые из каталога в `M_FACTORY_IT_BIN`) и работает с ними только через
+HTTP API, команды и файлы. `runner/agentrunner/conformance_test.go` запускает один
 набор тестов на локальных раннерах, раннерах Docker и Kubernetes. В Kubernetes фиктивен только `kubectl`. Он читает настоящий манифест Job
 и запускает настоящий код песочницы.
 

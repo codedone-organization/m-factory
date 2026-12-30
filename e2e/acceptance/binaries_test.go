@@ -71,7 +71,7 @@ func TestAC002_TwoBinariesWithVersion(t *testing.T) {
 func TestAC002_OnlyTwoMainPackages(t *testing.T) {
 	root := repoRoot(t)
 	var mains []string
-	for _, module := range productModules {
+	for _, module := range workspaceModules {
 		out := goTool(t, filepath.Join(root, module), 5*time.Minute, "list", "-f", `{{if eq .Name "main"}}{{.ImportPath}}{{end}}`, "./...")
 		if out.code != 0 {
 			t.Fatalf("go list in %s: %s", module, out)
@@ -105,7 +105,7 @@ func TestFR010_JustfileRecipes(t *testing.T) {
 			t.Errorf("Justfile has no recipe line that runs %s", what)
 		}
 	}
-	for _, module := range productModules {
+	for _, module := range workspaceModules {
 		if !strings.Contains(text, module) {
 			t.Errorf("Justfile never mentions module %q, so check cannot cover it", module)
 		}

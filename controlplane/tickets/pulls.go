@@ -219,6 +219,9 @@ type StewardRequeueRequest struct {
 	// Prompt is the system timeline and follow-up instructions entry added as
 	// EntryCI so the next run sees what failed and how to fix it.
 	Prompt string
+	// ResumeFromStep is the pipeline's steward_from step, or empty to rerun
+	// the whole pipeline.
+	ResumeFromStep string
 }
 
 // StewardRequeue clears a waiting pull request's shipping watch, increments
@@ -261,7 +264,9 @@ func (s *Store) StewardRequeue(ctx context.Context, listed Ticket, request Stewa
 		if err = insertEntry(ctx, tx, ticket.ID, EntryCI, authorMFactory, request.Prompt, nil, now); err != nil {
 			return err
 		}
-		if err = setState(ctx, tx, ticket, StateWorking, now, `pr_state=NULL,pr_state_at=NULL,shipping=NULL,merge_gate_decision='',merge_gate_risk='',merge_gate_reason='',resume_from_step='',resume_checkpoint_run='',steward_retries=steward_retries+1`); err != nil {
+		// A pipeline that names a steward step resumes from it on the pushed branch:
+		// there is no checkpoint, and the steps before it already did their work.
+		if err = setState(ctx, tx, ticket, StateWorking, now, `pr_state=NULL,pr_state_at=NULL,shipping=NULL,merge_gate_decision='',merge_gate_risk='',merge_gate_reason='',resume_from_step=?,resume_checkpoint_run='',steward_retries=steward_retries+1`, request.ResumeFromStep); err != nil {
 			return err
 		}
 		updated, err = loadTicket(ctx, tx, ticket.ID)

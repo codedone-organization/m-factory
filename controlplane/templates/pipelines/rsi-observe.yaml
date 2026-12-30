@@ -5,8 +5,8 @@
 # `gitea.auto_merge: true`.
 #
 # Добавьте как `rsi-observe:` в `pipelines:` в factory/factory.yaml (или скопируйте
-# в factory/pipelines/rsi-observe.yaml) вместе с controlplane/templates/automations/rsi-nightly.md
-# в factory/automations/, затем выполните `m-factory reload`.
+# в factory/pipelines/rsi-observe.yaml), создайте автоматизацию в
+# factory/automations/ и выполните `m-factory reload`.
 description: Тик RSI со свежим ревью только для чтения, лейблом RSI и merge-gate в режиме наблюдения только с PR.
 extends: default
 

@@ -310,8 +310,9 @@ func (e *Engine) lookAt(ctx context.Context, ticket tickets.Ticket, number int) 
 			attempt := ticket.StewardRetries + 1
 			prompt := stewardPrompt(e.prURL(ticket, number), number, attempt, maxRetries, ticket.BaseBranch, look.Steward)
 			_, requeued, err := e.Store.StewardRequeue(ctx, ticket, tickets.StewardRequeueRequest{
-				MaxRetries: maxRetries,
-				Prompt:     prompt,
+				MaxRetries:     maxRetries,
+				Prompt:         prompt,
+				ResumeFromStep: e.stewardFrom(ticket),
 			})
 			if err != nil {
 				return err
@@ -410,6 +411,20 @@ func sameTime(a, b *time.Time) bool {
 		return a == nil && b == nil
 	}
 	return a.Equal(*b)
+}
+
+// stewardFrom is the step a steward run of ticket resumes from: its pipeline's
+// steward_from, or empty to rerun the whole pipeline.
+func (e *Engine) stewardFrom(ticket tickets.Ticket) string {
+	fac := e.configForTicket(ticket.ID, ticket.UpdatedAt).factory
+	if fac == nil {
+		return ""
+	}
+	preset, ok := fac.Preset(ticket.Agent)
+	if !ok {
+		return ""
+	}
+	return preset.StewardFrom
 }
 
 func stewardLogReason(s *ship.Steward) string {

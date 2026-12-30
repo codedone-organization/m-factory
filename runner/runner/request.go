@@ -43,6 +43,9 @@ type RunResult struct {
 	// MergeConflict is the conflict m-runner pr open recorded, which ended
 	// the run after the step that opened the pull request.
 	MergeConflict *protocol.MergeConflict `json:"merge_conflict,omitempty"`
+	// Rework is the failed step's request, in protocol.ReworkFile, to resume
+	// the job from an earlier step.
+	Rework *protocol.Rework `json:"rework,omitempty"`
 }
 
 // forgeKind is the kind of code host the run's repository lives on. A

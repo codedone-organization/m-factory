@@ -17,11 +17,11 @@ import (
 	"github.com/codedone-organization/m-factory/controlplane/config"
 	"github.com/codedone-organization/m-factory/controlplane/factory"
 	"github.com/codedone-organization/m-factory/controlplane/tickets"
-	"github.com/codedone-organization/m-factory/shared/fakeforge"
 	"github.com/codedone-organization/m-factory/shared/forge"
 	"github.com/codedone-organization/m-factory/shared/harness"
 	"github.com/codedone-organization/m-factory/shared/protocol"
 	"github.com/codedone-organization/m-factory/shared/ship"
+	"github.com/codedone-organization/m-factory/testkit/fakeforge"
 )
 
 type fixture struct {

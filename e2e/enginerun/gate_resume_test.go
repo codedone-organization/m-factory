@@ -13,8 +13,8 @@ import (
 	"github.com/codedone-organization/m-factory/controlplane/factory"
 	"github.com/codedone-organization/m-factory/controlplane/tickets"
 	"github.com/codedone-organization/m-factory/runner/runner"
-	"github.com/codedone-organization/m-factory/shared/fakeforge"
 	"github.com/codedone-organization/m-factory/shared/protocol"
+	"github.com/codedone-organization/m-factory/testkit/fakeforge"
 )
 
 func TestGateSurvivesStoreReopenAndResumesOnDifferentRunner(t *testing.T) {

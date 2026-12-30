@@ -1,6 +1,11 @@
 package protocol
 
-import "regexp"
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+)
 
 var validControlFileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
@@ -65,6 +70,42 @@ type Completion struct {
 	// with its base branch. The run stopped right after the step that opened
 	// it, and the control plane hands the job back to PR Steward.
 	MergeConflict *MergeConflict `json:"merge_conflict,omitempty"`
+	// Rework is set when the failed step asked to send the job back to an
+	// earlier step instead of failing it. The run saved a checkpoint, and the
+	// control plane resumes from Rework.Step when the pipeline allows it.
+	Rework *Rework `json:"rework,omitempty"`
+}
+
+// ReworkFile is where a step records, in the control directory, that its work
+// cannot go on until an earlier step redoes its own, for example an architect
+// who finds the approved requirements contradict each other. The step then
+// fails, and the runner reports the request with the run's checkpoint.
+const ReworkFile = "rework.json"
+
+// MaxReworkReasonBytes bounds the reason a rework request carries into the
+// job's log.
+const MaxReworkReasonBytes = 32 << 10
+
+// Rework asks the control plane to resume the job from an earlier step, with
+// Reason in the job's log for that step's agent to act on.
+type Rework struct {
+	Step   string `json:"step"`
+	Reason string `json:"reason"`
+}
+
+// Validate checks that a rework request names a step and gives a reason that
+// fits the job's log.
+func (r Rework) Validate() error {
+	if strings.TrimSpace(r.Step) == "" || len(r.Step) > 128 {
+		return errors.New("rework step must be a step name")
+	}
+	if strings.TrimSpace(r.Reason) == "" {
+		return errors.New("rework reason is required")
+	}
+	if len(r.Reason) > MaxReworkReasonBytes {
+		return fmt.Errorf("rework reason is longer than %d bytes", MaxReworkReasonBytes)
+	}
+	return nil
 }
 
 // MergeConflictFile is where m-runner pr open records, in the control

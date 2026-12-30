@@ -16,7 +16,8 @@ the control plane separately controls the merge decision.
 The [AI Factory pipeline](controlplane/templates/ai-factory/factory/factory.yaml) is
 based on **BDD (Behavior-Driven Development)**: expected behavior is described in
 scenarios before implementation, then verified against the completed change. An analyst
-prepares requirements and acceptance criteria, a BDD agent writes scenarios, and a
+prepares requirements and acceptance criteria, an architect defines the separate BDD
+module structure, a BDD agent writes scenarios, and a
 person reviews them and can approve them or send them back for revision. Approved
 scenarios are protected from changes.
 
@@ -35,7 +36,8 @@ documentation is updated, a pull request is opened, and merge risk is assessed.
 </p>
 
 This is the configurable AI Factory pipeline. The starter `default` pipeline described
-below is shorter and does not include BDD stages automatically.
+below is shorter and does not include BDD stages automatically. See the
+[AI Factory pipeline guide](docs/ai-factory-pipeline.md) (in Russian) for details.
 
 ## How it works
 
@@ -112,6 +114,48 @@ Local steps run with the OS user's permissions. Use a dedicated account and keep
 merge token only on the server. [Docker and Kubernetes runners](docs/runners.md) are
 available to isolate runs.
 
+#### Linux runner user permissions
+
+Run the local runner as a dedicated unprivileged OS user, for example `m-factory`.
+Grant that user:
+
+- Read and execute access to `m-runner`, Git, the configured agent CLI and the
+  tools needed to build and test the projects.
+- Read access to `runner.yaml`, its configured `token_file`, and any required CA
+  certificates. Restrict the runner token file to its owner (`0600`). If systemd
+  supplies credentials through an `EnvironmentFile`, that file can remain
+  root-readable only; systemd reads it before starting the service.
+- Read, write and directory traversal access to its home, the configured
+  `data_directory`, and its temporary directory. Restrict private runner directories
+  to the runner user (`0700`). The runner needs access to its workspaces, including
+  their Git data and BDD files, to run the pipeline.
+- Outbound network access to the control plane, code host and model provider, plus
+  any package sources needed by the projects.
+
+For example, after creating the `m-factory` user and group, an administrator can
+create a private data directory:
+
+```sh
+sudo install -d -m 0700 -o m-factory -g m-factory /var/lib/m-factory-runner
+```
+
+Set `data_directory` to that path in `runner.yaml`. The example assumes that
+`m-factory` is also the primary group.
+
+Do not grant the local runner user root, unrestricted sudo or Docker-socket access. Its code-host
+account needs repository read access and permission to create branches and pull
+requests; keep merge permission and the merge token separate. For systemd setup,
+see [VM deployment](docs/vm-deployment.md).
+
+For AI Factory, an operator can configure a separate developer OS user in the
+root-owned `/etc/m-factory/developer-user` file. The runner needs `acl` and a
+sudoers rule allowing it to run `/usr/bin/env` **only as that developer user**.
+The developer receives an ACL-protected copy without Git or BDD and a limited
+control directory. The developer's home must have its own agent installation and
+credentials. Keep the runner's home private from that user. Without this optional
+configuration, the developer runs with the runner's permissions. This setup does
+not restrict network access to the code host.
+
 ### 4. Start your first job
 
 Open the [web interface](http://127.0.0.1:7331) and sign in with the operator token.
@@ -153,9 +197,9 @@ m-runner --help
 
 `just build` builds the web interface, embeds it in `bin/m-factory`, and builds the
 `bin/m-runner` runner. The code is split into Go modules `shared`, `controlplane`,
-`runner`, and `e2e`, joined by `go.work` (see [architecture](ARCHITECTURE.md#modules)).
+`runner`, `e2e`, `testkit` (shared test code), and `bdd` (BDD scenarios), joined by `go.work` (see [architecture](ARCHITECTURE.md#modules)).
 Add this directory to `PATH` in each terminal before changing to the configuration
-directory. Use `just test` for Go tests with the race detector. The full `just check`
+directory. Use `just test` for Go tests with the race detector (the BDD scenarios in `bdd` run without it). The full `just check`
 also requires Python 3 and a Git working copy.
 
 ## Documentation

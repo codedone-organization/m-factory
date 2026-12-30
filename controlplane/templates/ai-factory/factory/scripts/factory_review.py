@@ -28,6 +28,7 @@ control-каталогом (вне рабочей копии и вне $M_FACTOR
   factory_review.py feedback-filter     вычистить из feedback.md тексты сценариев и пути к *.feature
   factory_review.py scope ROLE          защитить скиллы архитектора; для documenter вернуть всё, кроме документации
   factory_review.py clean               удалить новые кэши и артефакты сборки (__pycache__ и т. п.)
+  factory_review.py notes               перенести assumptions.md из корня репозитория в control-каталог
   factory_review.py guard               добавить в guard.json замечания об ослаблении тестов
   factory_review.py plan-skills         проверить скиллы, дополнить план и закоммитить новые скиллы
   factory_review.py judge NAME TESTS    оценить NAME.json (qa, independent-review)
@@ -42,10 +43,12 @@ import hashlib
 import json
 import os
 import posixpath
+import pwd
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zlib
 from pathlib import Path
 
@@ -83,7 +86,8 @@ STEP_DIRS = re.compile(r"(^|/)features/(step_definitions|steps|support)/")
 MANIFEST = re.compile(r"(^|/)(pom\.xml|build\.gradle[^/]*|settings\.gradle[^/]*|package\.json|package-lock\.json|"
                       r"yarn\.lock|pnpm-lock\.yaml|go\.mod|go\.sum|pyproject\.toml|setup\.cfg|setup\.py|"
                       r"requirements[^/]*\.txt|Pipfile(\.lock)?|poetry\.lock|uv\.lock|Gemfile(\.lock)?|"
-                      r"[^/]*\.csproj|packages\.config|Directory\.Packages\.props)$")
+                      r"[^/]*\.csproj|packages\.config|Directory\.Packages\.props|go\.work(\.sum)?|"
+                      r"Cargo\.toml|Cargo\.lock|CMakeLists\.txt|conanfile\.(txt|py)|vcpkg\.json|meson\.build)$")
 # Каталоги, общие для production-кода и модульных тестов: реализацию BDD в них целиком не объявить.
 SHARED_ROOTS = {"src", "lib", "app", "pkg", "internal", "cmd", "test", "tests", "spec", "specs",
                 "src/test", "src/main", "src/test/java", "src/test/kotlin", "src/main/java"}
@@ -302,6 +306,92 @@ def feature_changes() -> list[str]:
     return [p for p in changed_paths() if p.endswith(".feature")]
 
 
+def spec_nonfeature_state() -> dict:
+    """Состояние незакоммиченных файлов вне BDD на начало или конец spec."""
+    changed = set(changed_paths())
+    status = git("status", "--porcelain", "-z", "--untracked-files=all", "--no-renames").split("\0")
+    state = {}
+    for line in status:
+        path = line[3:]
+        if not line or path not in changed or path.endswith(".feature"):
+            continue
+        file = Path(path)
+        if file.is_symlink():
+            value = {"kind": "symlink", "target": os.readlink(file)}
+        elif file.is_file():
+            digest = hashlib.sha256()
+            with file.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            value = {"kind": "file", "sha256": digest.hexdigest(), "mode": file.stat().st_mode & 0o777}
+        else:
+            value = {"kind": "missing"}
+        state[path] = {"status": line[:2], **value}
+    return state
+
+
+def cmd_spec_start() -> None:
+    """Фиксирует уже существующие изменения, чтобы повторный spec их не считал своими."""
+    root = vault()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    state = {"head": git("rev-parse", "--verify", "HEAD").strip(), "files": spec_nonfeature_state()}
+    (root / "spec-start.json").write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+
+
+def spec_start_state() -> dict | None:
+    path = vault() / "spec-start.json"
+    if not path.is_file():
+        return None
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as exc:
+        sys.exit(f"spec: не удалось прочитать исходное состояние: {exc}")
+    if not isinstance(state, dict) or not re.fullmatch(r"[0-9a-f]{40,64}", str(state.get("head", ""))) or not isinstance(state.get("files"), dict):
+        sys.exit("spec: повреждено исходное состояние шага")
+    return state
+
+
+def check_spec_head(state: dict) -> None:
+    if git("rev-parse", "--verify", "HEAD").strip() != state["head"]:
+        sys.exit("spec: агент изменил историю Git; коммиты делает шаг")
+
+
+def committed_features() -> list[str]:
+    return [p for p in git("ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0") if p.endswith(".feature")]
+
+
+def bdd_layout() -> dict:
+    keys = ("features", "steps", "support", "fixtures", "integrations", "config", "readme")
+    try:
+        layout = json.loads(read("bdd-layout.json"))
+    except ValueError as exc:
+        sys.exit(f"bdd: некорректный bdd-layout.json: {exc}")
+    if not isinstance(layout, dict) or set(layout) != set(keys):
+        sys.exit("bdd: bdd-layout.json должен содержать поля " + ", ".join(keys))
+    paths = list(layout.values())
+    for path in paths:
+        if (not isinstance(path, str) or not path.startswith("bdd/") or not inside(path)
+                or posixpath.normpath(path) != path or "\\" in path):
+            sys.exit(f"bdd: недопустимый путь в bdd-layout.json: {path!r}")
+    if not layout["readme"].endswith(".md"):
+        sys.exit("bdd: readme должен быть файлом Markdown")
+    if len(set(paths)) != len(paths):
+        sys.exit("bdd: пути структуры должны различаться")
+    return layout
+
+
+def cmd_bdd_layout() -> None:
+    bdd_layout()
+
+
+def cmd_bdd_layout_check() -> None:
+    root = bdd_layout()["features"] + "/"
+    paths = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.feature").split("\0")
+    outside = [p for p in paths if p and (Path(p).exists() or Path(p).is_symlink()) and not p.startswith(root)]
+    if outside:
+        sys.exit("bdd: сценарии вне выбранного каталога: " + ", ".join(sorted(outside)))
+
+
 def bdd_paths() -> list[str]:
     """Каталоги и файлы реализации BDD. После шага plan их копия лежит в хранилище: разработчик не может снять
     защиту, удалив или испортив bdd-paths.json в control-каталоге. Пустой список, если файла нет нигде."""
@@ -357,16 +447,259 @@ def bdd_impl_changes() -> list[str]:
     return [p for p in changed_paths() if is_bdd_impl(p, show("HEAD", p), working_text(p), roots=roots)]
 
 
+def developer_protected(path: str, text: str | None, roots: list[str]) -> bool:
+    return (path == "bdd" or path.startswith("bdd/") or path.endswith(".feature")
+            or any(part == ".git" for part in Path(path).parts)
+            or is_bdd_impl(path, text, roots=roots)
+            or any(path == root or path.startswith(root + "/") for root in roots))
+
+
+def developer_copy_state() -> tuple[Path, dict]:
+    state = json.loads((vault() / "developer-copy.json").read_text(encoding="utf-8"))
+    return Path(state["path"]), state["files"]
+
+
+def file_signature(path: Path) -> dict:
+    """Содержимое и бит исполнения: только их хранит Git. Групповые биты прав меняет ACL,
+    которым шаг открывает копию отдельному пользователю разработчика, и их сравнивать нельзя."""
+    return {"sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "executable": bool(path.stat().st_mode & 0o100)}
+
+
+# Допущения агентов для человека: их место в control-каталоге, оттуда publish переносит их в описание PR.
+NOTES = "assumptions.md"
+NOTES_MAX_BYTES = 64 << 10
+
+
+def append_notes(text: str, source: str) -> None:
+    text = text.strip()
+    if not text:
+        return
+    existing = read(NOTES)
+    if len(existing.encode("utf-8")) + len(text.encode("utf-8")) > NOTES_MAX_BYTES:
+        print(f"{source}: {NOTES} слишком большой, допущения не перенесены", file=sys.stderr)
+        return
+    target = D / NOTES
+    if target.is_symlink():
+        target.unlink()
+    target.write_text((existing.rstrip("\n") + "\n" if existing.strip() else "") + text + "\n", encoding="utf-8")
+
+
+def cmd_rework(step: str, source: str) -> None:
+    """Просит control plane вернуть задачу на более ранний шаг: причина из source попадёт
+    в журнал задачи, и агент того шага её прочитает. Шаг после этого завершается с ошибкой."""
+    reason = read(source).strip()
+    if not step.strip() or not reason:
+        sys.exit("rework: нужны шаг и непустая причина")
+    data = reason.encode("utf-8")[:30 << 10].decode("utf-8", errors="ignore")
+    target = D / "rework.json"
+    target.unlink(missing_ok=True)
+    target.write_text(json.dumps({"step": step.strip(), "reason": data}, ensure_ascii=False), encoding="utf-8")
+
+
+def cmd_notes() -> None:
+    """Переносит assumptions.md, который агент записал в корень рабочей копии, в control-каталог.
+    Файл, который есть в базовой ветке, принадлежит проекту и остаётся на месте."""
+    path = Path(NOTES)
+    if not (path.is_file() or path.is_symlink()) or show(BASE, NOTES) is not None:
+        return
+    if not path.is_symlink() and path.stat().st_size <= NOTES_MAX_BYTES:
+        append_notes(path.read_text(encoding="utf-8", errors="replace"), "notes")
+    path.unlink()
+    print(f"notes: {NOTES} из корня репозитория перенесён в control-каталог", file=sys.stderr)
+
+
+def cmd_developer_copy() -> None:
+    """Создаёт снимок без Git, сценариев и реализации BDD."""
+    roots = bdd_paths()
+    user = os.environ.get("M_FACTORY_DEVELOPER_USER", "")
+    if user:
+        try:
+            account = pwd.getpwnam(user)
+        except KeyError:
+            sys.exit("developer: пользователь из M_FACTORY_DEVELOPER_USER не существует")
+        if account.pw_uid == os.getuid():
+            sys.exit("developer: пользователь разработчика должен отличаться от раннера")
+    parent = Path("/tmp") if user else D.resolve().parent
+    copy = Path(tempfile.mkdtemp(prefix="developer-", dir=parent))
+    control = Path(tempfile.mkdtemp(prefix="developer-control-", dir=parent))
+    files = {}
+    try:
+        for name in ("prompt.md", "requirements.md", "acceptance-criteria.md", "implementation-plan.md",
+                     "feedback.md", "bdd-paths.json", "bdd-layout.json", "agents/developer.md", "prompts/rules.md", "usage.json"):
+            source = D / name
+            if source.is_file() and not source.is_symlink():
+                target = control / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+        for path in git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0"):
+            if not path or not inside(path):
+                continue
+            source = Path(path)
+            if source.is_symlink():
+                continue
+            if not source.is_file() or any(parent.is_symlink() for parent in source.parents if str(parent) != "."):
+                continue
+            if developer_protected(path, working_text(path), roots):
+                continue
+            target = copy / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+            files[path] = file_signature(target)
+        if user:
+            usage = control / "usage.json"
+            if not usage.exists():
+                usage.write_text("{}", encoding="utf-8")
+            notes = control / NOTES
+            notes.write_text("", encoding="utf-8")
+            subprocess.run(["setfacl", "-R", "-P", "-m", f"u:{user}:rwX", str(copy)], check=True)
+            subprocess.run(["setfacl", "-R", "-P", "-m", f"u:{user}:rX", str(control)], check=True)
+            subprocess.run(["setfacl", "-m", f"u:{user}:rw", str(usage), str(notes)], check=True)
+        (vault() / "developer-copy.json").write_text(json.dumps({"path": str(copy), "control": str(control), "files": files}), encoding="utf-8")
+    except BaseException:
+        shutil.rmtree(copy, ignore_errors=True)
+        shutil.rmtree(control, ignore_errors=True)
+        raise
+    print(copy)
+
+
+def cmd_developer_control() -> None:
+    state = json.loads((vault() / "developer-copy.json").read_text(encoding="utf-8"))
+    print(state["control"])
+
+
+def cmd_developer_apply() -> None:
+    """Переносит только разрешённые изменения снимка, включая удаления."""
+    copy, baseline = developer_copy_state()
+    roots = bdd_paths()
+    current = {}
+    blocked = []
+    sources = list(copy.rglob("*"))
+    names = [source.relative_to(copy).as_posix() for source in sources]
+    # Применяем итоговые .gitignore из копии, включая изменённые агентом,
+    # и настройки исключений репозитория. Отслеживаемые файлы не пропускаем.
+    ignored = set()
+    if names:
+        result = subprocess.run(["git", f"--work-tree={copy}", "check-ignore", "--no-index", "-z", "--stdin"],
+                                input=b"\0".join(os.fsencode(name) for name in names) + b"\0",
+                                capture_output=True)
+        if result.returncode not in (0, 1):
+            sys.exit("developer: не удалось проверить .gitignore")
+        ignored = {os.fsdecode(name) for name in result.stdout.split(b"\0") if name}
+    for source in sources:
+        path = source.relative_to(copy).as_posix()
+        installed = INSTALLED.search(path + ("/" if source.is_dir() else ""))
+        if (path not in baseline and (path in ignored or installed)
+                and not (source.is_symlink() and any(p.startswith(path + "/") for p in baseline))
+                and not developer_protected(path, None, roots)):
+            continue
+        if source.is_symlink():
+            blocked.append(path)
+            for existing in baseline:
+                if existing == path or existing.startswith(path + "/"):
+                    current[existing] = baseline[existing]
+            continue
+        if not source.is_file():
+            continue
+        text = source.read_text(encoding="utf-8", errors="replace") if source.stat().st_size <= STEP_DEF_MAX_BYTES else None
+        if not inside(path) or developer_protected(path, text, roots):
+            blocked.append(path)
+            if path in baseline:
+                current[path] = baseline[path]
+            continue
+        current[path] = file_signature(source)
+    for path in sorted(set(baseline) | set(current)):
+        if baseline.get(path) == current.get(path):
+            continue
+        if path.startswith(SKILLS):
+            blocked.append(path)
+            continue
+        target = Path(path)
+        if any(parent.is_symlink() for parent in (target, *target.parents) if str(parent) != "."):
+            sys.exit(f"developer: путь проходит через символическую ссылку: {path}")
+        if path not in current:
+            target.unlink(missing_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(copy / path, target)
+    if blocked:
+        # Пути видит только лог шага: замечание разработчику остаётся без подробностей.
+        print("developer-apply: не перенесены защищённые или символические пути: " + ", ".join(sorted(set(blocked))[:20]),
+              file=sys.stderr)
+        add_guard([issue(len(guard()) + 1, "", "Разработчик создал защищённые или символические файлы; изменения не перенесены.", GENERIC_FIX)])
+
+
+def cmd_developer_cleanup() -> None:
+    state = vault() / "developer-copy.json"
+    if state.is_file():
+        data = json.loads(state.read_text(encoding="utf-8"))
+        copy, _ = developer_copy_state()
+        parents = {D.resolve().parent, Path("/tmp")}
+        if copy.parent in parents and copy.name.startswith("developer-"):
+            if copy.exists():
+                shutil.rmtree(copy)
+        control = Path(data["control"])
+        if control.parent in parents and control.name.startswith("developer-control-"):
+            usage = control / "usage.json"
+            if usage.is_file() and not usage.is_symlink():
+                shutil.copyfile(usage, D / "usage.json")
+            notes = control / NOTES
+            if notes.is_file() and not notes.is_symlink() and notes.stat().st_size <= NOTES_MAX_BYTES:
+                append_notes(notes.read_text(encoding="utf-8", errors="replace"), "developer")
+            if control.exists():
+                shutil.rmtree(control)
+        state.unlink(missing_ok=True)
+
+
+# Назначения bdd-layout.json, которые занимает реализация BDD: её пишет и меняет только QA.
+BDD_IMPL_KEYS = ("steps", "support", "fixtures", "integrations", "config")
+
+
+def layout_bdd_paths(layout: dict) -> list[str]:
+    """Пути реализации BDD из утверждённой структуры, в порядке назначений и без повторов.
+    Манифест зависимостей в структуре не защищается: зависимости BDD подключает разработчик."""
+    out = []
+    for key in BDD_IMPL_KEYS:
+        path = layout[key]
+        if MANIFEST.search(path):
+            print(f"plan: {key} в bdd-layout.json — манифест зависимостей {path}; он не входит в {BDD_PATHS}")
+        elif path not in out:
+            out.append(path)
+    if not out:
+        sys.exit("plan: в bdd-layout.json нет каталогов реализации BDD, кроме манифестов зависимостей")
+    return out
+
+
 def cmd_bdd_paths() -> None:
-    """plan: архитектор называет, где лежит реализация BDD; разработчику эти файлы менять нельзя."""
-    if not read(BDD_PATHS).strip():
-        sys.exit(f"plan: архитектор не записал {BDD_PATHS} — список каталогов реализации BDD-тестов")
+    """plan: определяет, где лежит реализация BDD; разработчику эти файлы менять нельзя.
+    При утверждённой структуре (bdd-layout.json) шаг сам выводит bdd-paths.json из неё,
+    иначе пути называет архитектор."""
     kept = vault() / BDD_PATHS
     kept.unlink(missing_ok=True)
+    has_layout = (D / "bdd-layout.json").is_file()
+    if has_layout:
+        derived = layout_bdd_paths(bdd_layout())
+        written = read(BDD_PATHS).strip()
+        if written:
+            try:
+                same = json.loads(written) == derived
+            except ValueError:
+                same = False
+            if not same:
+                print(f"plan: {BDD_PATHS} архитектора заменён путями реализации из bdd-layout.json")
+        # Ссылку на месте файла удаляем, а не пишем по ней.
+        (D / BDD_PATHS).unlink(missing_ok=True)
+        (D / BDD_PATHS).write_text(json.dumps(derived, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    elif not read(BDD_PATHS).strip():
+        sys.exit(f"plan: архитектор не записал {BDD_PATHS} — список каталогов реализации BDD-тестов")
     paths = bdd_paths()
     # Каталог BDD не должен быть общим с модульными тестами: иначе шаг откатывал бы работу разработчика.
     shared = []
     for root in paths:
+        # Пути утверждённой структуры находятся в выделенном модуле bdd/.
+        # Файлы test_*.py в нём могут запускать BDD-сценарии, даже если они
+        # не импортируют фреймворк непосредственно.
+        if has_layout:
+            continue
         listed = git("ls-files", "-z", "--", root).split("\0")
         shared += [f for f in listed if f and TEST_FILE.search(f) and not f.endswith(".feature")
                    and not STEP_DIRS.search(f) and not defines_steps(f, show("HEAD", f))]
@@ -393,9 +726,13 @@ def cmd_bdd_draft() -> None:
 
 
 def cmd_bdd_pack() -> None:
-    committed = [p for p in git("diff", "-z", "--no-renames", "--name-only", f"{BASE}...HEAD", "--", "*.feature").split("\0") if p]
-    if committed:
-        sys.exit("spec: BDD-агент сделал коммит со сценариями; коммиты делает шаг")
+    state = spec_start_state()
+    if state is not None:
+        check_spec_head(state)
+    else:
+        committed = [p for p in git("diff", "-z", "--no-renames", "--name-only", f"{BASE}...HEAD", "--", "*.feature").split("\0") if p]
+        if committed:
+            sys.exit("spec: BDD-агент сделал коммит со сценариями; коммиты делает шаг")
     paths = feature_changes()
     files, deleted = {}, []
     for path in paths:
@@ -447,7 +784,27 @@ def cmd_bdd_hide() -> None:
         restore_base(path)
     for path in feature_changes():
         restore_base(path)
+    # Скрываем также сценарии, уже присутствующие в HEAD: restore_base выше
+    # возвращает именно их, а не убирает из рабочей копии.
+    for path in committed_features():
+        target = Path(safe_rel(path))
+        if any(parent.is_symlink() for parent in target.parents if str(parent) not in ("", ".")):
+            sys.exit(f"bdd: путь сценария {path!r} проходит через символическую ссылку")
+        if target.is_file() or target.is_symlink():
+            target.unlink()
     drop_control_copies()
+
+
+def cmd_bdd_checkpoint() -> None:
+    """В конце неудачного шага вернуть утверждённый бандл для checkpoint раннера."""
+    if not (vault() / "bundle.json").is_file():
+        return
+    bundle = sealed()
+    write_chunks(bundle)
+    for name in ("bdd-review.md", "bdd-summary.md"):
+        source = vault() / name
+        if source.is_file():
+            shutil.copyfile(source, D / name)
 
 
 def cmd_bdd_expose() -> None:
@@ -477,8 +834,12 @@ def cmd_bdd_restore(role: str = "") -> None:
     bundle = sealed()
     if role == "developer":
         # Разработчик не трогает ни сценарии, ни их реализацию: её пишет и чинит QA.
-        changed = feature_changes()
+        # Удаление отслеживаемых сценариев — штатная часть bdd-hide, а не
+        # изменение агента. Любые появившиеся сценарии возвращаются отдельно.
+        changed = [p for p in feature_changes() if Path(p).exists() or Path(p).is_symlink()]
         for path in changed:
+            restore_base(path)
+        for path in committed_features():
             restore_base(path)
         impl = bdd_impl_changes()
         for path in impl:
@@ -618,7 +979,7 @@ CACHE = re.compile(r"(^|/)(__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|
 # Документация: то, что может менять шаг docs. Инструкции агентов и скиллы документацией не считаются.
 DOC_FILE = re.compile(r"(^|/)(docs?|documentation|wiki|adr)/|\.(md|mdx|rst|adoc|txt)$|(^|/)(README|CHANGELOG)[^/]*$", re.I)
 DOC_PROTECTED = re.compile(r"^\.agents/|^\.claude/|(^|/)(AGENTS|CLAUDE)\.md$|\.feature$")
-INSTALLED = re.compile(r"(^|/)(node_modules|\.gradle|\.venv|venv)/")
+INSTALLED = re.compile(r"(^|/)(node_modules|\.gradle|\.venv(?:-[^/]+)?|venv(?:-[^/]+)?)/")
 
 
 def changed_paths() -> list[str]:
@@ -640,6 +1001,14 @@ def changed_paths() -> list[str]:
 
 
 def cmd_spec_check() -> None:
+    state = spec_start_state()
+    if state is not None:
+        check_spec_head(state)
+        before, after = state["files"], spec_nonfeature_state()
+        stray = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
+        if stray:
+            sys.exit("spec: разрешены только *.feature, изменены " + ", ".join(stray))
+        return
     committed = git("diff", "-z", "--name-only", "--no-renames", f"{BASE}...HEAD").split("\0")
     stray = sorted({p for p in committed + changed_paths() if p and not p.endswith(".feature")})
     if stray:
@@ -986,13 +1355,20 @@ def main() -> None:
         sys.exit(__doc__)
     cmd, args = sys.argv[1], sys.argv[2:]
     commands = {"bdd-draft": cmd_bdd_draft, "bdd-pack": cmd_bdd_pack, "bdd-lock": cmd_bdd_lock,
-                "bdd-resume": cmd_bdd_resume, "bdd-hide": cmd_bdd_hide, "bdd-expose": cmd_bdd_expose,
+                "bdd-resume": cmd_bdd_resume, "bdd-hide": cmd_bdd_hide, "bdd-checkpoint": cmd_bdd_checkpoint, "bdd-expose": cmd_bdd_expose,
                 "bdd-restore": cmd_bdd_restore, "bdd-check": cmd_bdd_check, "bdd-publish": cmd_bdd_publish,
-                "spec-check": cmd_spec_check, "review-md": cmd_review_md, "plan-check": cmd_plan_check,
+                "spec-start": cmd_spec_start, "spec-check": cmd_spec_check, "review-md": cmd_review_md, "plan-check": cmd_plan_check,
                 "bdd-paths": cmd_bdd_paths,
+                "developer-copy": cmd_developer_copy,
+                "developer-control": cmd_developer_control,
+                "developer-apply": cmd_developer_apply,
+                "developer-cleanup": cmd_developer_cleanup,
+                "bdd-layout": cmd_bdd_layout,
+                "bdd-layout-check": cmd_bdd_layout_check,
                 "feedback-filter": cmd_feedback_filter, "plan-skills": cmd_plan_skills,
                 "guard": cmd_guard, "judge": cmd_judge, "accept": cmd_accept,
-                "exhausted": cmd_exhausted, "clean": cmd_clean, "scope": cmd_scope}
+                "exhausted": cmd_exhausted, "clean": cmd_clean, "scope": cmd_scope,
+                "notes": cmd_notes, "rework": cmd_rework}
     if cmd not in commands:
         sys.exit(__doc__)
     commands[cmd](*args)

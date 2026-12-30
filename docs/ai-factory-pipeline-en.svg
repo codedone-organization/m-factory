@@ -7,8 +7,8 @@
 <rect class="box" x="290" y="20" width="380" height="52" rx="9"/>
 <text x="480.0" y="51.0" text-anchor="middle">Job and repository checkout</text>
 <rect class="box" x="290" y="105" width="380" height="62" rx="9"/>
-<text x="480.0" y="131.0" text-anchor="middle">Analyst: requirements</text>
-<text x="480.0" y="151.0" text-anchor="middle">and acceptance criteria</text>
+<text x="480.0" y="131.0" text-anchor="middle">Analyst: requirements and criteria</text>
+<text x="480.0" y="151.0" text-anchor="middle">Architect: BDD module structure</text>
 <rect class="box" x="290" y="200" width="380" height="52" rx="9"/>
 <text x="480.0" y="231.0" text-anchor="middle">BDD agent: behavior scenarios</text>
 <rect class="decision" x="290" y="285" width="380" height="52" rx="9"/>

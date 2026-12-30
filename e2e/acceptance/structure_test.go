@@ -10,12 +10,16 @@ import (
 	"testing"
 )
 
-// TC-001 (AC-001, FR-002, FR-003): the workspace has the four modules at the
-// required paths and none of the old layout is left.
+// TC-001 (AC-001, FR-002, FR-003): the workspace has the product's four
+// modules, testkit and bdd at the required paths and none of the old layout is
+// left.
 func TestAC001_WorkspaceLayout(t *testing.T) {
 	for _, rel := range []string{
 		"go.work",
 		"shared/go.mod", "controlplane/go.mod", "runner/go.mod", "e2e/go.mod",
+		"testkit/go.mod", "bdd/go.mod",
+		"bdd/features", "bdd/steps", "bdd/support", "bdd/fixtures",
+		"bdd/integrations", "bdd/config", "bdd/README.md",
 		"controlplane/main.go", "runner/main.go",
 		"controlplane/main_test.go", // cmd/m-factory/main_test.go moved here (FR-003)
 		"controlplane/web",
@@ -24,19 +28,19 @@ func TestAC001_WorkspaceLayout(t *testing.T) {
 			t.Errorf("%s is missing", rel)
 		}
 	}
-	for _, rel := range []string{"go.mod", "go.sum", "cmd", "common"} {
+	for _, rel := range []string{"go.mod", "go.sum", "cmd", "common", "features"} {
 		if exists(t, rel) {
 			t.Errorf("%s must not exist (AC-001)", rel)
 		}
 	}
-	for _, module := range productModules {
+	for _, module := range workspaceModules {
 		want := modulePrefix + "/" + module
 		if got := parseGoMod(t, module+"/go.mod").module; got != want {
 			t.Errorf("%s/go.mod module = %q, want %q", module, got, want)
 		}
 	}
 	work := parseGoMod(t, "go.work")
-	if missing, extra := diffSets(productModules, work.uses); len(missing) > 0 || len(extra) > 0 {
+	if missing, extra := diffSets(workspaceModules, work.uses); len(missing) > 0 || len(extra) > 0 {
 		t.Errorf("go.work use: missing %v, unexpected %v (got %v)", missing, extra, work.uses)
 	}
 }
@@ -54,7 +58,7 @@ func TestAC001_MainPackages(t *testing.T) {
 
 // TC-003 (CON-004): Go 1.26.6 in every go.mod and in go.work.
 func TestCON004_GoVersion(t *testing.T) {
-	for _, rel := range []string{"go.work", "shared/go.mod", "controlplane/go.mod", "runner/go.mod", "e2e/go.mod"} {
+	for _, rel := range []string{"go.work", "shared/go.mod", "controlplane/go.mod", "runner/go.mod", "e2e/go.mod", "testkit/go.mod", "bdd/go.mod"} {
 		if got := parseGoMod(t, rel).goLine; got != goVersion {
 			t.Errorf("%s: go %s, want go %s", rel, got, goVersion)
 		}
@@ -64,13 +68,17 @@ func TestCON004_GoVersion(t *testing.T) {
 // TC-004 (FR-002, CON-001, NFR-004): the require and replace lines of each
 // go.mod match the allowed dependency direction, and a module that depends on
 // another one of the product replaces it with the sibling directory, so a
-// build outside the workspace (Docker, CI) finds the code.
+// build outside the workspace (Docker, CI) finds the code. testkit requires
+// nothing of the project; every other module may require it for its tests.
+// bdd requires only testkit, and no module requires it.
 func TestFR002_ModuleRequiresAndReplaces(t *testing.T) {
 	allowed := map[string][]string{
-		"shared":       {},
-		"controlplane": {"shared"},
-		"runner":       {"shared"},
-		"e2e":          {"shared", "controlplane", "runner"},
+		"shared":       {"testkit"},
+		"controlplane": {"shared", "testkit"},
+		"runner":       {"shared", "testkit"},
+		"e2e":          {"shared", "controlplane", "runner", "testkit"},
+		"testkit":      {},
+		"bdd":          {"testkit"},
 	}
 	for module, deps := range allowed {
 		mod := parseGoMod(t, module+"/go.mod")
@@ -78,7 +86,7 @@ func TestFR002_ModuleRequiresAndReplaces(t *testing.T) {
 		for _, dep := range deps {
 			allow[modulePrefix+"/"+dep] = true
 		}
-		for _, other := range productModules {
+		for _, other := range workspaceModules {
 			path := modulePrefix + "/" + other
 			_, required := mod.requires[path]
 			if required && !allow[path] {
@@ -104,9 +112,10 @@ func TestFR002_ModuleRequiresAndReplaces(t *testing.T) {
 	}
 }
 
-// TC-005 (FR-002): every module with external dependencies has its own go.sum.
+// TC-005 (FR-002): every module with external dependencies has its own go.sum,
+// and one without them, such as testkit, has none.
 func TestFR002_EachModuleHasGoSum(t *testing.T) {
-	for _, module := range productModules {
+	for _, module := range workspaceModules {
 		mod := parseGoMod(t, module+"/go.mod")
 		external := false
 		for path := range mod.requires {
@@ -116,6 +125,9 @@ func TestFR002_EachModuleHasGoSum(t *testing.T) {
 		}
 		if external && !exists(t, module+"/go.sum") {
 			t.Errorf("%s has external requirements but no go.sum", module)
+		}
+		if !external && exists(t, module+"/go.sum") {
+			t.Errorf("%s has no external requirements but a go.sum", module)
 		}
 	}
 }

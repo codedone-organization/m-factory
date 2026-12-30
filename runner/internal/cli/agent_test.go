@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/codedone-organization/m-factory/runner/runner"
-	"github.com/codedone-organization/m-factory/shared/fakeforge"
 	"github.com/codedone-organization/m-factory/shared/harness"
 	"github.com/codedone-organization/m-factory/shared/protocol"
+	"github.com/codedone-organization/m-factory/testkit/fakeforge"
 )
 
 func TestAgentBuildsItsTurnFromTheControlDirectory(t *testing.T) {

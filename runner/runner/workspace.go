@@ -405,6 +405,11 @@ func RunSteps(ctx context.Context, request protocol.RunRequest, workspace Worksp
 						output.Checkpoint = cp
 					}
 				}
+				// Only a failure that saved a checkpoint can go back: the
+				// earlier step resumes from it.
+				if result.State == StateFailed && output.Checkpoint != nil {
+					output.Rework = reworkRequested(workspace.Control)
+				}
 			}
 			break
 		}
@@ -458,6 +463,22 @@ func conflictFound(control string) *protocol.MergeConflict {
 		return nil
 	}
 	return &conflict
+}
+
+// reworkRequested is the request a failed step left in protocol.ReworkFile to
+// resume the job from an earlier step, or nil. A file that is not valid is
+// ignored, so the job fails as it would have.
+func reworkRequested(control string) *protocol.Rework {
+	body, err := readControlFile(control, protocol.ReworkFile)
+	if err != nil || body == "" {
+		return nil
+	}
+	var rework protocol.Rework
+	if json.Unmarshal([]byte(body), &rework) != nil || rework.Validate() != nil {
+		return nil
+	}
+	rework.Step = strings.TrimSpace(rework.Step)
+	return &rework
 }
 
 // handedOver is the pull request a step handed to the control plane in

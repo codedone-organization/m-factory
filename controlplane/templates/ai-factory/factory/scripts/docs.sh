@@ -16,6 +16,7 @@ env -u GITEA_TOKEN -u GITHUB_TOKEN m-runner agent documenter
 # Коммиты делает шаг: оставляем работу агента, отменяем его коммиты.
 [ "$(git rev-parse HEAD)" = "$before" ] || git reset --quiet --soft "$before"
 factory_review.py clean
+factory_review.py notes
 factory_review.py scope documenter
 git add -A -- . ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.gradle/**' ':(exclude,glob)**/.venv/**' ':(exclude,glob)**/venv/**' ':(exclude,glob)**/*.feature'
 if git diff --cached --quiet; then

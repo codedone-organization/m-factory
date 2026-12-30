@@ -143,7 +143,11 @@ type Preset struct {
 	// Scorers lists the post-completion scorer reference (at most one) resolved
 	// for a consolidated pipeline. Empty means scoring is off.
 	Scorers []string
-	Steps   []protocol.Step
+	// StewardFrom names the step PR Steward resumes the job from when its pull
+	// request conflicts or fails a check. Empty reruns the whole pipeline,
+	// which suits a pipeline whose first agent does the work.
+	StewardFrom string
+	Steps       []protocol.Step
 
 	// inheritedNonEmpty records optional inputs on this preset that are
 	// inherited (directly or across a chained trigger/on_merge graph) to
@@ -152,6 +156,39 @@ type Preset struct {
 	// non-empty default) but cannot be given an empty string value.
 	inheritedNonEmpty map[string]string
 	nonEmptyComputed  bool
+}
+
+// validateStewardFrom checks the step PR Steward resumes from: a run or agent
+// step after checkout, with no gate from it on, so a steward run never waits
+// for a person.
+func validateStewardFrom(name string, steps []protocol.Step) error {
+	if name == "" {
+		return nil
+	}
+	index, checkout := -1, -1
+	for i, step := range steps {
+		switch step.Name {
+		case name:
+			index = i
+		case "checkout":
+			checkout = i
+		}
+	}
+	switch {
+	case index < 0:
+		return fmt.Errorf("steward_from: no step %q", name)
+	case index == 0 || (checkout >= 0 && index <= checkout):
+		return fmt.Errorf("steward_from: step %q must come after checkout", name)
+	}
+	for _, step := range steps[index:] {
+		if step.Gate != nil {
+			return fmt.Errorf("steward_from: gate %q comes at or after step %q, and a steward run cannot wait for a person", step.Name, name)
+		}
+	}
+	if steps[index].Trigger != nil {
+		return fmt.Errorf("steward_from: step %q is a trigger", name)
+	}
+	return nil
 }
 
 // Usage values of a pipeline: what it may be started for.
@@ -687,6 +724,7 @@ type rawPreset struct {
 	hasOnMerge  bool
 	scorers     []string
 	hasScorers  bool
+	stewardFrom string
 	steps       []rawStep
 }
 
@@ -1049,6 +1087,7 @@ type presetYAML struct {
 	Inputs      map[string]presetInputYAML `yaml:"inputs"`
 	OnMerge     yaml.Node                  `yaml:"on_merge"`
 	Scorers     yaml.Node                  `yaml:"scorers"`
+	StewardFrom string                     `yaml:"steward_from"`
 	Steps       []presetStepYAML           `yaml:"steps"`
 }
 
@@ -1140,6 +1179,7 @@ func buildRawPreset(name string, settings presetYAML, agents map[string]harness.
 		hasOnMerge:  hasOnMerge,
 		scorers:     scorers,
 		hasScorers:  hasScorers,
+		stewardFrom: strings.TrimSpace(settings.StewardFrom),
 	}
 	if preset.extends == "" && len(settings.Steps) == 0 {
 		return rawPreset{}, errors.New("a pipeline needs at least one step")
@@ -1299,7 +1339,11 @@ func resolvePresets(raw map[string]rawPreset) (map[string]Preset, error) {
 			hasOnMerge:  base.hasOnMerge,
 			scorers:     slices.Clone(base.scorers),
 			hasScorers:  base.hasScorers,
+			stewardFrom: base.stewardFrom,
 			steps:       append([]rawStep(nil), base.steps...),
+		}
+		if current.stewardFrom != "" {
+			merged.stewardFrom = current.stewardFrom
 		}
 		if current.description != "" {
 			merged.description = current.description
@@ -1610,7 +1654,11 @@ func resolvePresets(raw map[string]rawPreset) (map[string]Preset, error) {
 				Model:             effModel,
 			}
 		}
+		if err := validateStewardFrom(done.stewardFrom, steps); err != nil {
+			return nil, fmt.Errorf("pipeline %q: %w", name, err)
+		}
 		presets[name] = Preset{
+			StewardFrom: done.stewardFrom,
 			Name:        done.name,
 			Description: done.description,
 			Usage:       slices.Clone(done.usage),

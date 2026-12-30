@@ -23,8 +23,8 @@ import (
 	"github.com/codedone-organization/m-factory/runner/internal/dockerrunner"
 	"github.com/codedone-organization/m-factory/runner/internal/kuberunner"
 	"github.com/codedone-organization/m-factory/runner/runner"
-	"github.com/codedone-organization/m-factory/shared/fakeforge"
 	"github.com/codedone-organization/m-factory/shared/protocol"
+	"github.com/codedone-organization/m-factory/testkit/fakeforge"
 )
 
 // TestMain lets this test binary stand in for kubectl/docker and for the

@@ -90,6 +90,11 @@ func (s *Service) rerunFromStep(ctx context.Context, id, by, fromStep string) (t
 		if resumeIdx == 0 || (checkoutIdx >= 0 && resumeIdx <= checkoutIdx) {
 			return tickets.Ticket{}, invalid(fmt.Sprintf("cannot resume from step %q; use a full rerun instead", fromStep))
 		}
+		// A job whose pull request is open resumes from the steward step on
+		// its pushed branch: the steps before it already did their work.
+		if fromStep == preset.StewardFrom && existing.PRNumber > 0 && existing.PRState != tickets.PRMerged && existing.PRState != tickets.PRClosed {
+			return s.store.RerunFromStewardStep(ctx, id, by, fromStep)
+		}
 		_, checkpoint, err := s.store.LatestCheckpoint(ctx, id)
 		if err != nil {
 			return tickets.Ticket{}, err

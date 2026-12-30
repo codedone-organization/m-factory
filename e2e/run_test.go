@@ -27,8 +27,8 @@ import (
 	"github.com/codedone-organization/m-factory/controlplane/tickets"
 	"github.com/codedone-organization/m-factory/runner/agentrunner"
 	runnerconfig "github.com/codedone-organization/m-factory/runner/config"
-	"github.com/codedone-organization/m-factory/shared/fakeforge"
 	"github.com/codedone-organization/m-factory/shared/protocol"
+	"github.com/codedone-organization/m-factory/testkit/fakeforge"
 	"go.yaml.in/yaml/v3"
 )
 

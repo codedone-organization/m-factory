@@ -1,162 +1,21 @@
-package e2e
-
-// The BDD scenarios in features/*.feature run here with godog, against the
-// same real control plane, local runner and fake code host as the other
-// end-to-end tests. Each scenario is a subtest of its own, so steps get the
-// scenario's *testing.T (temporary directories, environment, cleanup) and a
-// failing step fails exactly that scenario.
+package steps
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/codedone-organization/m-factory/controlplane/config"
-	"github.com/codedone-organization/m-factory/controlplane/factory"
-	"github.com/codedone-organization/m-factory/controlplane/tickets"
-	gherkin "github.com/cucumber/gherkin/go/v42"
+	"github.com/codedone-organization/m-factory/bdd/fixtures"
 	"github.com/cucumber/godog"
-	messages "github.com/cucumber/messages/go/v34"
 )
-
-func TestFeatures(t *testing.T) {
-	paths, err := filepath.Glob(filepath.Join("features", "*.feature"))
-	if err != nil || len(paths) == 0 {
-		t.Fatalf("no features: %v", err)
-	}
-	sort.Strings(paths)
-	for _, path := range paths {
-		t.Run(strings.TrimSuffix(filepath.Base(path), ".feature"), func(t *testing.T) {
-			for _, scenario := range scenarioLines(t, path) {
-				t.Run(scenario.name, func(t *testing.T) {
-					runScenario(t, scenarioFile(t, path, scenario.drop), scenario.line)
-				})
-			}
-		})
-	}
-}
-
-// scenario is one runnable scenario of a feature file: a Scenario, or one
-// Examples row of a Scenario Outline. line is the scenario's line, which godog
-// filters on, and drop the other rows of an outline's examples, which the
-// file it runs leaves out so that only this row runs.
-type scenario struct {
-	name string
-	line int64
-	drop map[int64]bool
-}
-
-func scenarioLines(t *testing.T, path string) []scenario {
-	t.Helper()
-	body, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	document, err := gherkin.ParseGherkinDocument(bytes.NewReader(body), (&messages.Incrementing{}).NewId)
-	if err != nil {
-		t.Fatalf("%s: %v", path, err)
-	}
-	var found []scenario
-	add := func(definition *messages.Scenario) {
-		if len(definition.Examples) == 0 {
-			found = append(found, scenario{definition.Name, definition.Location.Line, nil})
-			return
-		}
-		var rows []*messages.TableRow
-		for _, examples := range definition.Examples {
-			rows = append(rows, examples.TableBody...)
-		}
-		for _, row := range rows {
-			cells := make([]string, len(row.Cells))
-			for index, cell := range row.Cells {
-				cells[index] = cell.Value
-			}
-			drop := map[int64]bool{}
-			for _, other := range rows {
-				if other != row {
-					drop[other.Location.Line] = true
-				}
-			}
-			found = append(found, scenario{definition.Name + " [" + strings.Join(cells, "|") + "]", definition.Location.Line, drop})
-		}
-	}
-	for _, child := range document.Feature.Children {
-		if child.Scenario != nil {
-			add(child.Scenario)
-		}
-		if child.Rule != nil {
-			for _, ruleChild := range child.Rule.Children {
-				if ruleChild.Scenario != nil {
-					add(ruleChild.Scenario)
-				}
-			}
-		}
-	}
-	return found
-}
-
-// scenarioFile is the feature file to run: path itself, or a copy without the
-// lines in drop, which keeps every other line where it was.
-func scenarioFile(t *testing.T, path string, drop map[int64]bool) string {
-	t.Helper()
-	if len(drop) == 0 {
-		return path
-	}
-	body, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(string(body), "\n")
-	for index := range lines {
-		if drop[int64(index+1)] {
-			lines[index] = ""
-		}
-	}
-	copied := filepath.Join(t.TempDir(), filepath.Base(path))
-	writeFile(t, copied, strings.Join(lines, "\n"), 0o600)
-	return copied
-}
-
-// runScenario runs the one scenario at path:line in this goroutine, so a
-// step's t.Fatal ends the scenario's subtest.
-func runScenario(t *testing.T, path string, line int64) {
-	location := fmt.Sprintf("%s:%d", path, line)
-	world := &world{t: t}
-	ran := 0
-	var output bytes.Buffer
-	suite := godog.TestSuite{
-		Name: location,
-		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
-			ctx.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
-				ran++
-				return ctx, nil
-			})
-			world.register(ctx)
-		},
-		Options: &godog.Options{
-			Format:   "progress",
-			Output:   &output,
-			Paths:    []string{location},
-			Strict:   true,
-			NoColors: true,
-		},
-	}
-	if status := suite.Run(); status != 0 {
-		t.Fatalf("scenario %s failed (godog status %d):\n%s", location, status, output.String())
-	}
-	if ran != 1 {
-		t.Fatalf("%s ran %d scenarios, want exactly 1", location, ran)
-	}
-}
 
 // world is what one scenario knows: how to start the system, the system once
 // started, the job it works on and the last answer it got.
@@ -175,6 +34,8 @@ type world struct {
 	bearer, cookie string
 	anonymous      bool
 	requests       int
+	// signIns counts the people the scenario signed in, for their Gitea IDs.
+	signIns int
 	// answered is the job ID the last response named, if any; rerunStatus
 	// and rerunID are the rerun request's answer.
 	answered    string
@@ -226,22 +87,25 @@ func (w *world) register(ctx *godog.ScenarioContext) {
 	step(`шаг задачи начал выполняться`, w.stepStarted)
 
 	step(`задача в состоянии `+quoted, func(state string) {
-		if got := w.ticket().State; string(got) != state {
+		if got := w.detail().Job.State; got != state {
 			w.t.Fatalf("state = %s, want %s", got, state)
 		}
 	})
-	step(`задача приходит в состояние `+quoted, func(state string) { w.sys.waitForState(w.t, w.job, tickets.State(state)) })
+	step(`задача приходит в состояние `+quoted, func(state string) { w.waitForState(state) })
 	step(`у задачи нет прогонов`, func() { w.expectRuns(0) })
 	step(`у задачи (\d+) прогона?`, func(count int) { w.expectRuns(count) })
 	step(`итог задачи `+quoted, func(summary string) {
-		runs := w.runs()
+		runs := w.detail().Runs
+		if len(runs) == 0 {
+			w.t.Fatalf("the job has no runs, want one with summary %q", summary)
+		}
 		last := runs[len(runs)-1]
 		if last.Report == nil || strings.TrimSpace(last.Report.Summary) != summary {
 			w.t.Fatalf("last run report = %+v, want summary %q", last.Report, summary)
 		}
 	})
 	step(`заголовок задачи `+quoted, func(title string) {
-		if got := w.ticket().Title; got != title {
+		if got := w.detail().Job.Title; got != title {
 			w.t.Fatalf("title = %q, want %q", got, title)
 		}
 	})
@@ -256,7 +120,9 @@ func (w *world) register(ctx *godog.ScenarioContext) {
 	step(`всего задач (\d+)`, func(count int) {
 		w.request(http.MethodGet, "/m-factory/jobs", nil)
 		var list struct {
-			Jobs []jobView `json:"jobs"`
+			Jobs []struct {
+				ID string `json:"id"`
+			} `json:"jobs"`
 		}
 		if err := json.Unmarshal(w.body, &list); err != nil || w.status != http.StatusOK || len(list.Jobs) != count {
 			w.t.Fatalf("jobs = %d %s, want %d jobs", w.status, w.body, count)
@@ -268,12 +134,12 @@ func (w *world) register(ctx *godog.ScenarioContext) {
 		}
 	})
 	step(`gate спрашивает `+quoted, func(message string) {
-		if gate := w.ticket().Gate; gate == nil || gate.Message != message {
+		if gate := w.detail().Job.Gate; gate == nil || gate.Message != message {
 			w.t.Fatalf("gate = %+v, want message %q", gate, message)
 		}
 	})
 	step(`gate задаёт вопрос `+quoted, func(question string) {
-		gate := w.ticket().Gate
+		gate := w.detail().Job.Gate
 		if gate == nil || len(gate.Questions) != 1 || gate.Questions[0].Question != question {
 			w.t.Fatalf("gate = %+v, want the question %q", gate, question)
 		}
@@ -290,8 +156,8 @@ func (w *world) register(ctx *godog.ScenarioContext) {
 	})
 	step(`задача снова ждёт на gate без вопросов`, func() {
 		eventually(w.t, "the job to wait at the gate again without questions", func() bool {
-			ticket := w.ticket()
-			return ticket.State == tickets.StateWaiting && ticket.Gate != nil && len(ticket.Gate.Questions) == 0
+			job := w.detail().Job
+			return job.State == stateWaiting && job.Gate != nil && len(job.Gate.Questions) == 0
 		})
 	})
 	step(`шаг после gate не выполнялся`, func() {
@@ -300,11 +166,11 @@ func (w *world) register(ctx *godog.ScenarioContext) {
 		}
 	})
 	step(`задача не отменена`, func() {
-		if state := w.ticket().State; state == tickets.StateCancelled {
+		if state := w.detail().Job.State; state == stateCancelled {
 			w.t.Fatalf("state = %s", state)
 		}
 	})
-	step(`задача отменена`, func() { w.sys.waitForState(w.t, w.job, tickets.StateCancelled) })
+	step(`задача отменена`, func() { w.waitForState(stateCancelled) })
 
 	step(`я без входа запрашиваю состояние входа`, func() {
 		w.anonymous = true
@@ -331,8 +197,8 @@ func (w *world) register(ctx *godog.ScenarioContext) {
 
 	step(`я вошёл как (администратор|участник|наблюдатель)`, w.signInAs)
 	step(`я не вошёл`, func() { w.anonymous, w.bearer, w.cookie = true, "", "" })
-	step(`я использую токен раннера`, func() { w.useToken(tickets.RoleRunner, tickets.ScopeAll) })
-	step(`я использую токен оператора с областью `+quoted, func(scope string) { w.useToken(tickets.RoleOperator, scope) })
+	step(`я использую токен раннера`, func() { w.useToken("bdd-runner", "--runner") })
+	step(`я использую токен оператора с областью `+quoted, func(scope string) { w.useToken("bdd-operator-"+scope, "--scope", scope) })
 	step(`я запрашиваю список задач`, func() { w.request(http.MethodGet, "/api/v1/tickets", nil) })
 }
 
@@ -350,17 +216,11 @@ func (w *world) start() {
 		return
 	}
 	w.seen = w.t.TempDir()
-	chosen := options{
-		claude: func(output string) string {
-			return "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --append-system-prompt ]; then printf '%s' \"$2\" > " + output + "/system; fi\n  shift\ndone\ncat > /dev/null\n" +
-				`echo '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":0,"usage":{"input_tokens":1,"output_tokens":1}}'` + "\n"
-		},
-		factory: w.installPipelines,
-	}
+	language := ""
 	if w.serverLanguageSet && w.serverLanguage != "" {
-		chosen.server = "  language: " + w.serverLanguage + "\n"
+		language = w.serverLanguage
 	}
-	w.sys = startWith(w.t, chosen)
+	w.sys = startSystem(w.t, systemOptions{claude: fixtures.ClaudeScript, factory: w.installPipelines, serverLanguage: language})
 	w.bearer = w.sys.token
 }
 
@@ -458,10 +318,13 @@ steps:
 	}
 }
 
+// factoryFileName is the factory's main file in the factory directory.
+const factoryFileName = "factory.yaml"
+
 // setFactoryLanguage puts language: value at the top of factory.yaml.
 func setFactoryLanguage(t *testing.T, directory, value string) {
 	t.Helper()
-	path := filepath.Join(directory, factory.FactoryFileName)
+	path := filepath.Join(directory, factoryFileName)
 	body, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -471,17 +334,32 @@ func setFactoryLanguage(t *testing.T, directory, value string) {
 	writeFile(t, path, updated, 0o600)
 }
 
+// loadConfig has m-factory check a config.yaml with the scenario's
+// server.language, as the control plane loads it at start.
 func (w *world) loadConfig() {
 	path := filepath.Join(w.t.TempDir(), "config.yaml")
 	writeFile(w.t, path, "server:\n  language: "+w.serverLanguage+"\n", 0o600)
-	_, w.loadErr = config.LoadConfig(path)
+	w.loadErr = commandError(runCommand(w.t, filepath.Dir(path), baseEnv(w.t, w.t.TempDir(), w.t.TempDir()), "m-factory", "factory", "validate", "--config", path))
 }
 
+// loadFactory has m-factory check the shipped factory with the scenario's
+// language, as the control plane loads it at start.
 func (w *world) loadFactory() {
-	directory := filepath.Join(w.t.TempDir(), "factory")
-	shippedFactory(w.t, directory)
+	root := w.t.TempDir()
+	env := baseEnv(w.t, w.t.TempDir(), w.t.TempDir())
+	mustRun(w.t, root, env, "m-factory", "init", root)
+	directory := filepath.Join(root, "factory")
 	setFactoryLanguage(w.t, directory, w.factoryLanguage)
-	_, w.loadErr = factory.Load(directory)
+	w.loadErr = commandError(runCommand(w.t, root, env, "m-factory", "factory", "validate", directory))
+}
+
+// commandError is nil when a command succeeded, and its standard error
+// otherwise.
+func commandError(result commandResult) error {
+	if result.code == 0 {
+		return nil
+	}
+	return errors.New(result.stderr)
 }
 
 func (w *world) loadRejected(message string) {
@@ -538,7 +416,7 @@ func (w *world) request(method, path string, body any) {
 	} else {
 		reader = bytes.NewReader(nil)
 	}
-	request, err := http.NewRequestWithContext(w.t.Context(), method, "http://"+w.sys.address+path, reader)
+	request, err := http.NewRequestWithContext(w.t.Context(), method, w.sys.url+path, reader)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -577,24 +455,8 @@ func (w *world) expectStatus(want int) {
 	}
 }
 
-func (w *world) ticket() tickets.Ticket {
-	ticket, err := w.sys.store.Ticket(w.t.Context(), w.job)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	return ticket
-}
-
-func (w *world) runs() []tickets.Run {
-	runs, err := w.sys.store.Runs(w.t.Context(), w.job)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	return runs
-}
-
 func (w *world) expectRuns(count int) {
-	if runs := w.runs(); len(runs) != count {
+	if runs := w.detail().Runs; len(runs) != count {
 		w.t.Fatalf("%d runs, want %d: %+v", len(runs), count, runs)
 	}
 }
@@ -605,41 +467,4 @@ func (w *world) stepStarted() {
 		_, err := os.Stat(filepath.Join(w.seen, "started"))
 		return err == nil
 	})
-}
-
-// signInAs gives the scenario a browser session of a person with the role,
-// invited and signed in the way Gitea OAuth signs people in.
-func (w *world) signInAs(name string) {
-	w.start()
-	role := map[string]string{"администратор": tickets.UserRoleAdmin, "участник": tickets.UserRoleMember, "наблюдатель": tickets.UserRoleViewer}[name]
-	ctx := w.t.Context()
-	login := "user-" + role
-	invite, _, err := w.sys.store.CreateInvite(ctx, role, login, "", "bdd")
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	result, err := w.sys.store.ResolveGiteaLogin(ctx, tickets.GiteaProfile{ID: strconv.Itoa(len(login)) + role, Login: login}, "", invite.ID)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	secret, _, err := w.sys.store.CreateUserSession(ctx, result.User.ID, "bdd", "127.0.0.1")
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	w.cookie, w.bearer, w.anonymous = secret, "", false
-}
-
-func (w *world) useToken(role, scope string) {
-	w.start()
-	var token string
-	var err error
-	if role == tickets.RoleRunner {
-		token, err = w.sys.store.CreateToken(w.t.Context(), "bdd-runner", role)
-	} else {
-		token, err = w.sys.store.CreateScopedToken(w.t.Context(), "bdd-operator-"+scope, role, scope)
-	}
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	w.bearer, w.cookie, w.anonymous = token, "", false
 }

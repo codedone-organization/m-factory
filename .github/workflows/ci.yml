@@ -60,7 +60,7 @@ jobs:
           # The root has no go.mod: every Go step runs in each module of go.work.
           # Fail here rather than let a broken go.work skip the checks.
           modules="$(go list -m -f '{{.Dir}}' | xargs -n1 basename | sort | tr '\n' ' ')"
-          test "$modules" = "controlplane e2e runner shared " || { echo "go.work lists [$modules], want [controlplane e2e runner shared]" >&2; exit 1; }
+          test "$modules" = "bdd controlplane e2e runner shared testkit " || { echo "go.work lists [$modules], want [bdd controlplane e2e runner shared testkit]" >&2; exit 1; }
           echo "GO_MODULES=$modules" >> "$GITHUB_ENV"
       - name: Check go.mod files are tidy
         shell: bash
@@ -73,7 +73,14 @@ jobs:
         run: for module in $GO_MODULES; do (cd "$module" && go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...); done
       - name: Run Go tests with the race detector
         shell: bash
-        run: for module in $GO_MODULES; do (cd "$module" && go test -race ./...); done
+        run: for module in $GO_MODULES; do if [ "$module" = bdd ]; then continue; fi; (cd "$module" && go test -race ./...); done
+      - name: Run BDD scenarios (bdd) without the race detector
+        # bdd runs the product as separate processes built without -race, so the
+        # race detector in the test process would check nothing. -count=1 because
+        # the go test cache does not see changes to the product it builds with an
+        # external command.
+        working-directory: bdd
+        run: go test -count=1 ./...
       - name: Rerun the module boundary and documentation tests without the cache
         # They read go list output, go.mod files and docs outside the e2e module,
         # which the restored test cache does not track.
@@ -109,11 +116,18 @@ jobs:
           # The root has no go.mod: every Go step runs in each module of go.work.
           # Fail here rather than let a broken go.work skip the checks.
           modules="$(go list -m -f '{{.Dir}}' | xargs -n1 basename | sort | tr '\n' ' ')"
-          test "$modules" = "controlplane e2e runner shared " || { echo "go.work lists [$modules], want [controlplane e2e runner shared]" >&2; exit 1; }
+          test "$modules" = "bdd controlplane e2e runner shared testkit " || { echo "go.work lists [$modules], want [bdd controlplane e2e runner shared testkit]" >&2; exit 1; }
           echo "GO_MODULES=$modules" >> "$GITHUB_ENV"
       - name: Run Go tests with the race detector
         shell: bash
-        run: for module in $GO_MODULES; do (cd "$module" && go test -race ./...); done
+        run: for module in $GO_MODULES; do if [ "$module" = bdd ]; then continue; fi; (cd "$module" && go test -race ./...); done
+      - name: Run BDD scenarios (bdd) without the race detector
+        # bdd runs the product as separate processes built without -race, so the
+        # race detector in the test process would check nothing. -count=1 because
+        # the go test cache does not see changes to the product it builds with an
+        # external command.
+        working-directory: bdd
+        run: go test -count=1 ./...
       - name: Rerun the module boundary and documentation tests without the cache
         # They read go list output, go.mod files and docs outside the e2e module,
         # which the restored test cache does not track.

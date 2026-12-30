@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/codedone-organization/m-factory/shared/fakeforge"
 	"github.com/codedone-organization/m-factory/shared/forge"
+	"github.com/codedone-organization/m-factory/testkit/fakeforge"
 )
 
 // setupGitHub runs a fake GitHub Enterprise Server, whose API lives under

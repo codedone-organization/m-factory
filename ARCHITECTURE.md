@@ -311,7 +311,7 @@ M-Factory работает из одного каталога, обычно git-
 <a id="modules"></a>
 ## Модули и бинарники
 
-Репозиторий — рабочее пространство Go (`go.work`) из четырёх модулей:
+Репозиторий — рабочее пространство Go (`go.work`) из шести модулей:
 
 | Модуль | Каталог | Что в нём |
 | --- | --- | --- |
@@ -319,11 +319,18 @@ M-Factory работает из одного каталога, обычно git-
 | `github.com/codedone-organization/m-factory/controlplane` | `controlplane/` | бинарник `m-factory`: сервер, хранилище, движок, фабрика, веб-интерфейс, примеры |
 | `github.com/codedone-organization/m-factory/runner` | `runner/` | бинарник `m-runner`: демон раннера, исполнители, шаги и хелперы шагов |
 | `github.com/codedone-organization/m-factory/e2e` | `e2e/` | сквозные тесты, которые запускают оба бинарника вместе |
+| `github.com/codedone-organization/m-factory/testkit` | `testkit/` | общий тестовый код (поддельный хостинг кода); только для тестов, ни от чего в проекте не зависит |
+| `github.com/codedone-organization/m-factory/bdd` | `bdd/` | BDD-сценарии из `bdd/features/` как «чёрный ящик»: запускает `m-factory` и `m-runner` процессами; из модулей проекта зависит только от `testkit` |
 
 `controlplane` и `runner` зависят только от `shared` и не импортируют друг друга, в том числе в
 тестах; `shared` не зависит ни от одного из них, и в нём нет пакетов `internal`. Это правило
-проверяет `e2e/boundaries`. Модули не публикуются, поэтому `controlplane`, `runner` и `e2e` подключают
-соседей директивой `replace`: каждый модуль собирается и с `GOWORK=off`.
+проверяет `e2e/boundaries`. `testkit` используют только тесты: продуктовый код `shared`,
+`controlplane` и `runner` от него не зависит, а сам `testkit` не зависит ни от одного модуля проекта
+и тоже не содержит пакетов `internal`; это проверяет тот же `e2e/boundaries`. От `bdd` не зависит ни
+один модуль, а `bdd` из модулей проекта зависит только от `testkit` (ни от других модулей, ни от их
+пакетов `internal`); оба правила тоже проверяет `e2e/boundaries`. Модули не публикуются,
+поэтому `shared`, `controlplane`, `runner`, `e2e` и `bdd` подключают соседей директивой `replace`:
+каждый модуль собирается и с `GOWORK=off`.
 
 `m-factory` (`controlplane/main.go`) — это control plane и его администрирование: `init`, `start`,
 `reload`, `token`, `invite`, `user`, `factory`, `healthcheck`, `version`. `m-runner` (`runner/main.go`) —
@@ -331,7 +338,9 @@ M-Factory работает из одного каталога, обычно git-
 `merge`, `verdict`, `gate`, скрытая `sandbox`). Раннер ставит каталог своего исполняемого файла в
 `PATH` шага, поэтому шаги вызывают `m-runner`, даже если он не установлен в `PATH`. `just build`
 собирает оба в `bin/` (версия — `M_FACTORY_VERSION`, по умолчанию `dev`); `just check` проходит все
-модули по `go.work`.
+модули по `go.work`. Тесты Go идут с детектором гонок везде, кроме `bdd`: он запускает продукт
+отдельными процессами, собранными без `-race`, поэтому `just test` и CI запускают его без `-race` и с
+`-count=1` (кэш `go test` не видит изменений продукта, который `bdd` собирает сам).
 
 <a id="packages"></a>
 ## Пакеты
@@ -342,10 +351,11 @@ shared/program                    process setup, signals and exit codes shared b
 shared/protocol                   wire types shared between control plane and runners
 shared/forge                      the forge.Host interface to a code host, implemented for Gitea (gitea.go) and GitHub (github.go): pull requests, checks, merges, reviews, issues and branch protection
 shared/forgeauth                  process-scoped code host credential environment for runners
-shared/fakeforge                  fake Gitea or GitHub server for tests, with Git over smart HTTP
 shared/harness                    agent files and Claude Code, Codex, Pi and agy commands and stream formatters
 shared/metrics                    in-memory counters and histograms written in the Prometheus text format
 shared/ship                       merge-gate evaluation, check watcher, branch updates and merge handoff
+
+testkit/fakeforge                 fake Gitea or GitHub server for tests, with Git over smart HTTP
 
 controlplane/internal/cli         m-factory commands (init, start, reload, token, invite, user, factory, healthcheck, version)
 controlplane/config               config.yaml loading and validation
@@ -371,4 +381,7 @@ e2e                               both binaries and a fake code host, end to end
 e2e/boundaries                    the dependency rules between the modules
 e2e/enginerun                     the engine driving real runner steps
 e2e/examples                      the shipped examples load, and every documentation link resolves
+
+features                          the BDD scenarios in Gherkin, one file per area
+bdd                                godog steps that run the scenarios against m-factory and m-runner processes, as a black box
 ```

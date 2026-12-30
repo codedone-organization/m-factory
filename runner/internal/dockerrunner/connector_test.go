@@ -20,8 +20,8 @@ import (
 
 	"github.com/codedone-organization/m-factory/runner/config"
 	"github.com/codedone-organization/m-factory/runner/runner"
-	"github.com/codedone-organization/m-factory/shared/fakeforge"
 	"github.com/codedone-organization/m-factory/shared/protocol"
+	"github.com/codedone-organization/m-factory/testkit/fakeforge"
 )
 
 const fixtureRun = "run_0123456789abcdef01234567"

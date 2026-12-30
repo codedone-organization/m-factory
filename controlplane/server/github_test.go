@@ -11,8 +11,8 @@ import (
 	"github.com/codedone-organization/m-factory/controlplane/config"
 	"github.com/codedone-organization/m-factory/controlplane/sources"
 	"github.com/codedone-organization/m-factory/controlplane/tickets"
-	"github.com/codedone-organization/m-factory/shared/fakeforge"
 	"github.com/codedone-organization/m-factory/shared/forge"
+	"github.com/codedone-organization/m-factory/testkit/fakeforge"
 )
 
 // newForgesFixture runs a control plane on a fake Gitea holding owner/repo

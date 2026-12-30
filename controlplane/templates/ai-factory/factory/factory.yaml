@@ -37,6 +37,9 @@ pipelines:
       затем фабрика открывает pull request и оценивает риск merge.
     usage: [job]
     timeout: 120m
+    # Конфликт или упавшая проверка открытого pull request: PR Steward продолжает с sync
+    # на запушенной ветке, а не с аналитика (требования и сценарии уже утверждены).
+    steward_from: sync
     inputs:
       max_attempts:
         description: Число попыток разработки, после которых решает человек
@@ -63,7 +66,7 @@ pipelines:
           # 64 КиБ, поэтому сжатые сценарии разложены по файлам) переживают паузу для шагов
           # после gate. Шаг plan прячет сценарии в хранилище вне рабочей копии.
           details: bdd-review.md
-          keep: [bdd-checksum, requirements.md, acceptance-criteria.md, bdd-summary.md,
+          keep: [bdd-checksum, requirements.md, acceptance-criteria.md, bdd-summary.md, bdd-layout.json,
                  bdd-bundle-1.b64, bdd-bundle-2.b64, bdd-bundle-3.b64, bdd-bundle-4.b64,
                  bdd-bundle-5.b64, bdd-bundle-6.b64, bdd-bundle-7.b64, bdd-bundle-8.b64]
           # Вопросы аналитика: на каждый — обязательное поле ответа. «Ответить» возвращает
@@ -85,6 +88,12 @@ pipelines:
       - name: docs
         timeout: 20m
         run: docs.sh
+
+      # Базовая ветка могла уйти вперёд, пока шла задача: шаг мержит её и разрешает конфликты
+      # до открытия pull request. С него же PR Steward продолжает задачу при конфликте.
+      - name: sync
+        timeout: 30m
+        run: sync.sh
 
       - name: publish
         timeout: 10m

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/codedone-organization/m-factory/controlplane/factory"
 	"github.com/codedone-organization/m-factory/controlplane/tickets"
 	"github.com/codedone-organization/m-factory/shared/protocol"
 	"github.com/codedone-organization/m-factory/shared/ship"
@@ -147,5 +148,66 @@ func TestAConflictAtPullRequestOpenWithAMovedHeadGoesBackToTheAgent(t *testing.T
 	e, _, ticket, _ := conflictedAtOpenWith(t, 2, func(pull *fakePull) { pull.pr.HeadRefOid = "sha9" })
 	if got := ticketOf(t, e, ticket.ID); got.State != tickets.StateWorking || got.StewardRetries != 1 {
 		t.Fatalf("ticket = %+v", got)
+	}
+}
+
+// A pipeline whose first steps are a spec and a person's approval names the
+// step PR Steward resumes from, so the conflict goes to that step on the
+// pushed branch, not back to the analyst and the gate.
+func TestAConflictResumesFromThePipelinesStewardStep(t *testing.T) {
+	e := newEngine(t)
+	e.Log = &bytes.Buffer{}
+	e.Factory.Presets["default"] = factory.Preset{Name: "default", StewardFrom: "sync", Steps: []protocol.Step{
+		{Name: "checkout", Run: "checkout.sh", TimeoutMillis: 1000},
+		{Name: "spec", Run: "spec.sh"},
+		{Name: "approve", Gate: &protocol.Gate{Message: "Approve?"}},
+		{Name: "develop", Run: "develop.sh"},
+		{Name: "sync", Run: "sync.sh"},
+		{Name: "publish", Run: "publish.sh"},
+	}}
+	setGitea(e, func(f *Forge) { f.AutoMerge = true; f.StewardRetries = 2 })
+	withPR(e)
+	pull := &fakePull{
+		pr:     ship.PullRequest{Number: 42, URL: "https://gitea.test/owner/repo/pulls/42", State: "OPEN", MergeStateStatus: "DIRTY", HeadRefOid: "sha1"},
+		checks: []ship.Check{{Name: "test", Bucket: "pending"}},
+	}
+	e.PullRequests = func(string, string, int) ship.PullRequestHost { return pull }
+	ticket := newTicket(t, e, "api")
+	run := assignRun(t, e)
+	conflict := protocol.MergeConflict{Number: 42, URL: "https://gitea.test/owner/repo/pulls/42", Head: "sha1"}
+	completion := succeed(protocol.OutcomePRReady, ship.ConflictSummary(conflict))
+	completion.MergeConflict = &conflict
+	if err := e.Complete(t.Context(), run.RunID, completion); err != nil {
+		t.Fatal(err)
+	}
+	if got := ticketOf(t, e, ticket.ID); got.State != tickets.StateWorking || got.StewardRetries != 1 {
+		t.Fatalf("ticket = %+v", got)
+	}
+	next := assignRun(t, e)
+	if next.ResumeFromStep != "sync" || next.Checkpoint != nil || next.Branch != ticket.Branch() {
+		t.Fatalf("steward run = resume %q checkpoint %+v branch %q, want sync on the pushed branch", next.ResumeFromStep, next.Checkpoint, next.Branch)
+	}
+}
+
+// A person can rerun a job whose pull request is open from the pipeline's
+// steward step, though its last run failed before it, as a steward run would.
+func TestRerunFromTheStewardStepNeedsNoCheckpoint(t *testing.T) {
+	e := newEngine(t)
+	e.Factory.Presets["default"] = factory.Preset{Name: "default", StewardFrom: "sync", Steps: []protocol.Step{
+		{Name: "checkout", Run: "checkout.sh", TimeoutMillis: 1000},
+		{Name: "spec", Run: "spec.sh"},
+		{Name: "sync", Run: "sync.sh"},
+	}}
+	ticket := newTicket(t, e, "api")
+	run := assignRun(t, e)
+	if err := e.Complete(t.Context(), run.RunID, protocol.Completion{State: tickets.RunFailed, Error: "step spec: exit 1", FailedStep: "spec"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Store.RerunFromStewardStep(t.Context(), ticket.ID, "alice", "sync"); err != nil {
+		t.Fatal(err)
+	}
+	next := assignRun(t, e)
+	if next.ResumeFromStep != "sync" || next.Checkpoint != nil {
+		t.Fatalf("rerun = resume %q checkpoint %+v", next.ResumeFromStep, next.Checkpoint)
 	}
 }

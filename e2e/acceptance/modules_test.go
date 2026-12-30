@@ -119,7 +119,7 @@ func TestNFR002_NoNewSkips(t *testing.T) {
 // separately.
 func TestAC010_ModuleHealth(t *testing.T) {
 	root := repoRoot(t)
-	for _, module := range productModules {
+	for _, module := range workspaceModules {
 		dir := filepath.Join(root, module)
 		t.Run(module, func(t *testing.T) {
 			if out := goTool(t, dir, 15*time.Minute, "build", "./..."); out.code != 0 {

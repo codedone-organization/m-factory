@@ -170,6 +170,8 @@ type Forge struct {
 	classic  map[string][]string
 	// deletedRefs are branches deleted through the API.
 	deletedRefs []string
+	// oauth is Gitea's OAuth sign-in, in oauth.go.
+	oauth oauthState
 }
 
 type otherRepo struct {
@@ -668,6 +670,9 @@ var gitPath = regexp.MustCompile(`^/[^/]+/[^/]+\.git/`)
 func (g *Forge) serve(w http.ResponseWriter, r *http.Request) {
 	if match := gitPath.FindString(r.URL.Path); match != "" {
 		g.serveGit(w, r, strings.TrimSuffix(match, "/"))
+		return
+	}
+	if g.serveOAuth(w, r) {
 		return
 	}
 	prefix := "/api/v1"

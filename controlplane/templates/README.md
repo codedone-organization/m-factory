@@ -41,10 +41,4 @@
 (или скопируйте в `factory/pipelines/`, если используете раскладку по каталогам) и
 выполните `m-factory reload`. См. [Рецепты пайплайнов](../../docs/pipelines.md).
 
-`automations/` содержит готовые рецепты автоматизаций по расписанию (например, `rsi-nightly.md`,
-который по будням запускает один ограниченный тик RSI через `rsi-observe.yaml` по `RSI.md`
-и `principles.md`). Добавьте пайплайн в `pipelines:` в `factory/factory.yaml` (или скопируйте
-его в `factory/pipelines/`) и скопируйте автоматизацию в `factory/automations/`, затем выполните
-`m-factory reload`. См. [Автоматизации](../../docs/factory.md#automations).
-
-Шаблон AI-фабрики для `scripts/setup-ai-factory.py` лежит в [ai-factory/](ai-factory/); в `m-factory init` и в бинарник он не входит.
+Шаблон AI-фабрики для `scripts/setup-ai-factory.py` лежит в [ai-factory/](ai-factory/); в `m-factory init` и в бинарник он не входит. Роли и этапы описаны в [BDD-пайплайне AI Factory](../../docs/ai-factory-pipeline.md).

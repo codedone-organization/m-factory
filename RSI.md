@@ -9,7 +9,7 @@
 
 Используйте этот режим для ночных или будничных прогонов по расписанию внутри M-Factory:
 
-1. Добавьте [controlplane/templates/pipelines/rsi-observe.yaml](controlplane/templates/pipelines/rsi-observe.yaml) как `rsi-observe:` в `pipelines:` файла `factory/factory.yaml` (или скопируйте его в `factory/pipelines/rsi-observe.yaml`, если пайплайны хранятся по каталогам) и скопируйте [controlplane/templates/automations/rsi-nightly.md](controlplane/templates/automations/rsi-nightly.md) в `factory/automations/rsi-nightly.md`, затем выполните `m-factory reload`.
+1. Добавьте [controlplane/templates/pipelines/rsi-observe.yaml](controlplane/templates/pipelines/rsi-observe.yaml) как `rsi-observe:` в `pipelines:` файла `factory/factory.yaml` (или скопируйте его в `factory/pipelines/rsi-observe.yaml`, если пайплайны хранятся по каталогам) и создайте собственную автоматизацию в `factory/automations/` с нужным расписанием, репозиторием, пайплайном `rsi-observe` и заданием по этому регламенту. Затем выполните `m-factory reload`.
 2. В этом пайплайне `checkout` готовит `$M_FACTORY_BRANCH` (`m-factory/<job-id>`), `implement` остаётся на `$M_FACTORY_BRANCH` и локально коммитит **одно** улучшение (или не делает ни одного коммита и записывает итог аудита в `$M_FACTORY_DIR/result.md`, если ни одно улучшение не проходит Anti-Fluff Gate), `review` и `revise` выполняют новый проход ревью только на чтение, `publish` пушит и открывает PR, `label-rsi` ставит лейбл `RSI`, `merge-gate` оценивает риск локально без токенов GitHub, а `merge` запускается с `M_FACTORY_AUTO_MERGE=false`, поэтому каждый ночной PR ждёт ревью человеком.
 3. Чередуйте семь направлений из раздела 4 [principles.md](principles.md):
    1. Корректность и надёжность (Correctness & Reliability)

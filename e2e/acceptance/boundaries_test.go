@@ -103,11 +103,17 @@ func inAnyModule(path, base string, modules []string) bool {
 }
 
 // productRules is CON-001: controlplane and runner do not import each other,
-// both depend only on shared, shared on nothing of the product; e2e is free.
+// both depend only on shared, shared on nothing of the product; e2e may
+// depend on every module but bdd. Their tests may use testkit, which depends on
+// nothing of the project. bdd depends only on testkit, and nothing depends on
+// bdd.
 var productRules = []rule{
-	{"shared", []string{"controlplane", "runner", "e2e"}},
-	{"controlplane", []string{"runner", "e2e"}},
-	{"runner", []string{"controlplane", "e2e"}},
+	{"shared", []string{"controlplane", "runner", "e2e", "bdd"}},
+	{"controlplane", []string{"runner", "e2e", "bdd"}},
+	{"runner", []string{"controlplane", "e2e", "bdd"}},
+	{"testkit", []string{"shared", "controlplane", "runner", "e2e", "bdd"}},
+	{"bdd", []string{"shared", "controlplane", "runner", "e2e"}},
+	{"e2e", []string{"bdd"}},
 }
 
 // TC-030 (AC-008, CON-001): no module of the product reaches a package it must
@@ -120,7 +126,7 @@ func TestAC008_NoForbiddenImports(t *testing.T) {
 			if len(reachable) == 0 {
 				t.Fatalf("module %s has no packages", r.module)
 			}
-			if violations := boundaryViolations(reachable, modulePrefix, productModules, r); len(violations) > 0 {
+			if violations := boundaryViolations(reachable, modulePrefix, workspaceModules, r); len(violations) > 0 {
 				t.Errorf("forbidden imports in %s:\n%s", r.module, strings.Join(violations, "\n"))
 			}
 		})

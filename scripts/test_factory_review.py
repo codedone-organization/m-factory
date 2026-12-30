@@ -96,7 +96,7 @@ class Job:
 
     def pass_gate(self):
         """Новый запуск после gate: чистая рабочая копия и только файлы, которые gate переносит."""
-        kept = ["bdd-checksum", "requirements.md", "acceptance-criteria.md", "bdd-summary.md", "bdd-review.md",
+        kept = ["bdd-checksum", "requirements.md", "acceptance-criteria.md", "bdd-summary.md", "bdd-review.md", "bdd-layout.json",
                 *[f"bdd-bundle-{i}.b64" for i in range(1, 9)]]
         after = Job.__new__(Job)
         Job.gates = getattr(Job, "gates", 0) + 1
@@ -132,6 +132,230 @@ class FactoryReviewTest(unittest.TestCase):
         self.assertRegex((job.control / "bdd-checksum").read_text().strip(), r"^[0-9a-f]{64}$")
         self.assertTrue((job.control / "bdd-bundle-1.b64").is_file())
 
+    def test_spec_accepts_changes_that_predate_the_current_step(self):
+        job = self.job
+        job.write("requirements/previous.md", "prior committed requirement\n")
+        job.write("features/existing.feature", EXISTING_V2)
+        job.git("add", "requirements/previous.md", "features/existing.feature")
+        job.git("commit", "-qm", "earlier work")
+        job.write("src/app.py", "uncommitted earlier change\n")
+        job.write("notes.txt", "untracked earlier change\n")
+        job.review("spec-start")
+        job.write("features/login.feature", LOGIN)
+        job.review("spec-check")
+        job.review("bdd-pack")
+        self.assertEqual((job.work / "src/app.py").read_text(), "uncommitted earlier change\n")
+        self.assertEqual((job.work / "notes.txt").read_text(), "untracked earlier change\n")
+        self.assertEqual((job.work / "features/existing.feature").read_text(), EXISTING_V2)
+        self.assertEqual((job.control / "bdd/features/login.feature").read_text(), LOGIN)
+
+    def test_spec_rejects_new_nonfeature_changes_and_new_commits(self):
+        job = self.job
+        job.write("src/app.py", "before spec\n")
+        job.review("spec-start")
+        job.write("src/app.py", "changed during spec\n")
+        self.assertNotEqual(job.review("spec-check", check=False).returncode, 0)
+        job.write("src/app.py", "before spec\n")
+        job.git("add", "src/app.py")
+        self.assertNotEqual(job.review("spec-check", check=False).returncode, 0)
+        job.git("reset", "-q", "HEAD", "--", "src/app.py")
+        job.review("spec-check")
+        job.write("features/login.feature", LOGIN)
+        job.git("add", "features/login.feature")
+        job.git("commit", "-qm", "unexpected agent commit")
+        self.assertNotEqual(job.review("spec-check", check=False).returncode, 0)
+        self.assertNotEqual(job.review("bdd-pack", check=False).returncode, 0)
+
+    def test_bdd_layout_requires_migrated_scenarios_and_preserves_moves(self):
+        job = self.job
+        layout = {key: f"bdd/{key}" for key in ("features", "steps", "support", "fixtures", "integrations", "config")}
+        layout["readme"] = "bdd/README.md"
+        job.write("bdd-layout.json", json.dumps(layout), base=job.control)
+        job.review("bdd-layout")
+        self.assertNotEqual(job.review("bdd-layout-check", check=False).returncode, 0)
+        for name in ("existing.feature", "removed.feature"):
+            old = job.work / "features" / name
+            job.write(f"bdd/features/{name}", old.read_text())
+            old.unlink()
+        job.review("bdd-layout-check")
+        job.review("spec-check")
+        job.review("bdd-pack")
+        job.review("bdd-lock")
+        after = job.pass_gate()
+        self.assertEqual(json.loads((after.control / "bdd-layout.json").read_text()), layout)
+        after.review("bdd-resume")
+        after.review("bdd-expose")
+        after.review("bdd-check")
+        self.assertEqual((after.work / "bdd/features/existing.feature").read_text(), EXISTING)
+        self.assertFalse((after.work / "features/existing.feature").exists())
+        after.review("bdd-publish")
+        self.assertEqual(after.status(), "")
+
+    def test_bdd_layout_rejects_duplicate_and_unsafe_paths(self):
+        layout = {key: f"bdd/{key}" for key in ("features", "steps", "support", "fixtures", "integrations", "config")}
+        layout["readme"] = "bdd/README.md"
+        for bad in ("bdd/features", "bdd/../outside", "/tmp/outside"):
+            layout["steps"] = bad
+            self.job.write("bdd-layout.json", json.dumps(layout), base=self.job.control)
+            self.assertNotEqual(self.job.review("bdd-layout", check=False).returncode, 0)
+
+    # Структуры BDD-модуля, какие architect-bdd выбирает для разных языков, и файл шагов в каждой.
+    LANGUAGE_LAYOUTS = {
+        "python": ({"features": "bdd/features", "steps": "bdd/steps", "support": "bdd/support",
+                    "fixtures": "bdd/fixtures", "integrations": "bdd/integrations", "config": "bdd/config",
+                    "readme": "bdd/README.md"},
+                   "bdd/steps/month_steps.py", 'from behave import given\n\n@given("x")\ndef step(context):\n    pass\n'),
+        "c": ({"features": "bdd/features", "steps": "bdd/steps", "support": "bdd/support",
+               "fixtures": "bdd/fixtures", "integrations": "bdd/integrations", "config": "bdd/CMakeLists.txt",
+               "readme": "bdd/README.md"},
+              "bdd/steps/month_steps.c", '#include <cucumber-c.h>\nGIVEN("x") { }\n'),
+        "rust": ({"features": "bdd/tests/features", "steps": "bdd/tests/steps", "support": "bdd/tests/support",
+                  "fixtures": "bdd/tests/fixtures", "integrations": "bdd/tests/integrations", "config": "bdd/Cargo.toml",
+                  "readme": "bdd/README.md"},
+                 "bdd/tests/steps/month.rs", 'use cucumber::given;\n\n#[given("x")]\nfn step(_w: &mut World) {}\n'),
+        "go": ({"features": "bdd/features", "steps": "bdd/steps", "support": "bdd/support",
+                "fixtures": "bdd/testdata", "integrations": "bdd/clients", "config": "bdd/config",
+                "readme": "bdd/README.md"},
+               "bdd/steps/month_test.go", 'package steps\n\nfunc InitializeScenario(ctx *godog.ScenarioContext) {\n\tctx.Step(`^x$`, x)\n}\n'),
+        "java": ({"features": "bdd/src/test/resources/features",
+                  "steps": "bdd/src/test/java/com/example/bdd/steps",
+                  "support": "bdd/src/test/java/com/example/bdd/support",
+                  "fixtures": "bdd/src/test/resources/fixtures",
+                  "integrations": "bdd/src/test/java/com/example/bdd/integrations",
+                  "config": "bdd/src/test/resources/config", "readme": "bdd/README.md"},
+                 "bdd/src/test/java/com/example/bdd/steps/MonthSteps.java",
+                 'import io.cucumber.java.en.Given;\nclass MonthSteps { @Given("x") void x() {} }\n'),
+    }
+    IMPL_KEYS = ("steps", "support", "fixtures", "integrations", "config")
+
+    def test_notes_leave_an_assumptions_file_the_project_owns(self):
+        job = self.job
+        job.write("assumptions.md", "Допущения проекта\n")
+        job.git("add", "assumptions.md")
+        job.git("commit", "-qm", "project notes")
+        job.git("branch", "-f", "main", "HEAD")
+        job.review("notes")
+        self.assertEqual((job.work / "assumptions.md").read_text(), "Допущения проекта\n")
+        self.assertFalse((job.control / "assumptions.md").exists())
+
+    def test_notes_move_a_new_assumptions_file_and_drop_a_symlink(self):
+        job = self.job
+        job.write("assumptions.md", "- Решение агента.\n")
+        job.review("notes")
+        self.assertFalse((job.work / "assumptions.md").exists())
+        self.assertEqual((job.control / "assumptions.md").read_text(), "- Решение агента.\n")
+        secret = Path(self.tmp.name) / "secret"
+        secret.write_text("секрет")
+        (job.work / "assumptions.md").symlink_to(secret)
+        job.review("notes")
+        self.assertFalse((job.work / "assumptions.md").is_symlink())
+        self.assertNotIn("секрет", (job.control / "assumptions.md").read_text())
+
+    def test_developer_cleanup_keeps_the_assumptions_written_to_the_developer_control_directory(self):
+        job = self.job
+        job.write("bdd-paths.json", '["features/steps"]', base=job.control)
+        job.review("bdd-paths")
+        job.review("developer-copy")
+        control = Path(job.review("developer-control").stdout.strip())
+        (control / "assumptions.md").write_text("- Решение разработчика.\n")
+        job.review("developer-cleanup")
+        self.assertFalse(control.exists())
+        self.assertEqual((job.control / "assumptions.md").read_text(), "- Решение разработчика.\n")
+
+    def test_permission_bits_an_acl_changes_do_not_count_as_developer_edits(self):
+        job = self.job
+        job.write(".agents/skills/pytest-9-2/SKILL.md", "# pytest\n")
+        job.write("run.sh", "#!/bin/sh\n")
+        for rel in (".agents/skills/pytest-9-2/SKILL.md", "run.sh", "src/app.py"):
+            (job.work / rel).chmod(0o644)
+        job.git("add", "-A")
+        job.git("commit", "-qm", "skill")
+        job.write("bdd-paths.json", '["features/steps"]', base=job.control)
+        job.review("bdd-paths")
+        copy = Path(job.review("developer-copy").stdout.strip())
+        # Так ACL для пользователя разработчика выглядит в правах: маска попадает в групповые биты.
+        for path in copy.rglob("*"):
+            if path.is_file():
+                path.chmod(path.stat().st_mode | 0o060)
+        (copy / "src/app.py").write_text("def login():\n    return 'token'\n")
+        (copy / "run.sh").chmod(0o775)
+        proc = job.review("developer-apply")
+        job.review("developer-cleanup")
+        self.assertFalse((job.control / "guard.json").exists() and json.loads((job.control / "guard.json").read_text()),
+                         proc.stderr)
+        self.assertIn("token", (job.work / "src/app.py").read_text())
+        self.assertTrue(os.access(job.work / "run.sh", os.X_OK), "бит исполнения — настоящее изменение")
+
+    def test_a_skill_edit_is_still_blocked_and_named_in_the_step_log(self):
+        job = self.job
+        job.write(".agents/skills/pytest-9-2/SKILL.md", "# pytest\n")
+        job.git("add", "-A")
+        job.git("commit", "-qm", "skill")
+        job.write("bdd-paths.json", '["features/steps"]', base=job.control)
+        job.review("bdd-paths")
+        copy = Path(job.review("developer-copy").stdout.strip())
+        (copy / ".agents/skills/pytest-9-2/SKILL.md").write_text("# ослаблено\n")
+        proc = job.review("developer-apply")
+        job.review("developer-cleanup")
+        self.assertEqual(len(json.loads((job.control / "guard.json").read_text())), 1)
+        self.assertIn(".agents/skills/pytest-9-2/SKILL.md", proc.stderr)
+        self.assertEqual((job.work / ".agents/skills/pytest-9-2/SKILL.md").read_text(), "# pytest\n")
+
+    def test_plan_derives_bdd_paths_from_the_layout_for_every_language(self):
+        for language, (layout, steps_file, steps_text) in self.LANGUAGE_LAYOUTS.items():
+            with self.subTest(language=language):
+                job = Job(Path(self.tmp.name) / f"layout-{language}")
+                job.write(steps_file, steps_text)
+                job.git("add", steps_file)
+                job.git("commit", "-qm", "existing BDD steps")
+                job.write("bdd-layout.json", json.dumps(layout), base=job.control)
+                job.review("bdd-layout")
+                # Архитектор, как в задаче t_ff76d2b3b66a615c, записал все пути структуры, включая сценарии и README.
+                job.write("bdd-paths.json", json.dumps(list(layout.values())), base=job.control)
+                job.review("bdd-paths")
+                expected = [layout[key] for key in self.IMPL_KEYS if not layout[key].endswith((".toml", ".txt"))]
+                self.assertEqual(json.loads((job.control / "bdd-paths.json").read_text()), expected)
+                copy = Path(job.review("developer-copy").stdout.strip())
+                self.assertFalse((copy / steps_file).exists(), "разработчик не должен видеть реализацию BDD")
+                job.review("developer-cleanup")
+
+    def test_plan_writes_bdd_paths_when_the_architect_did_not(self):
+        layout = self.LANGUAGE_LAYOUTS["python"][0]
+        self.job.write("bdd-layout.json", json.dumps(layout), base=self.job.control)
+        self.job.review("bdd-paths")
+        self.assertEqual(json.loads((self.job.control / "bdd-paths.json").read_text()),
+                         [layout[key] for key in self.IMPL_KEYS])
+
+    def test_plan_replaces_a_symlinked_bdd_paths_without_following_it(self):
+        layout = self.LANGUAGE_LAYOUTS["python"][0]
+        self.job.write("bdd-layout.json", json.dumps(layout), base=self.job.control)
+        outside = Path(self.tmp.name) / "outside.json"
+        outside.write_text('["src"]', encoding="utf-8")
+        (self.job.control / "bdd-paths.json").symlink_to(outside)
+        self.job.review("bdd-paths")
+        self.assertEqual(outside.read_text(), '["src"]')
+        self.assertFalse((self.job.control / "bdd-paths.json").is_symlink())
+
+    def test_bdd_paths_without_a_layout_still_come_from_the_architect(self):
+        self.assertNotEqual(self.job.review("bdd-paths", check=False).returncode, 0)
+        self.job.write("bdd-paths.json", '["features/steps"]', base=self.job.control)
+        self.assertIn("features/steps", self.job.review("bdd-paths").stdout)
+
+    def test_bdd_layout_allows_scenario_tests_without_direct_framework_imports(self):
+        job = self.job
+        job.write("bdd/steps/test_scenario.py", "def test_scenario():\n    assert True\n")
+        job.git("add", "bdd/steps/test_scenario.py")
+        job.git("commit", "-qm", "existing BDD test")
+        layout = {key: f"bdd/{key}" for key in ("features", "steps", "support", "fixtures", "integrations", "config")}
+        layout["readme"] = "bdd/README.md"
+        job.write("bdd-layout.json", json.dumps(layout), base=job.control)
+        job.write("bdd-paths.json", json.dumps([layout[key] for key in
+                  ("steps", "support", "fixtures", "integrations", "config")]), base=job.control)
+        job.review("bdd-paths")
+        copy = Path(job.review("developer-copy").stdout.strip())
+        self.assertFalse((copy / "bdd/steps/test_scenario.py").exists())
+        job.review("developer-cleanup")
+
     def test_after_the_gate_scenarios_are_hidden_from_everyone_but_the_vault(self):
         job = self.job
         job.spec()
@@ -157,11 +381,95 @@ class FactoryReviewTest(unittest.TestCase):
         self.assertFalse((after.work / "features/removed.feature").exists())
         self.assertIn("верный пароль", (after.control / "bdd-review.md").read_text())
         after.review("bdd-hide")
+        self.assertEqual(after.features(), [])
+        after.review("bdd-restore", "developer")
         self.assertEqual(after.status(), "")
         self.assertEqual(after.features(), ["features/existing.feature", "features/removed.feature"])
         self.assertEqual((after.work / "features/existing.feature").read_text(), EXISTING)
         self.assertNotIn("bdd-review.md", after.control_files())
         self.assertNotIn("bdd-summary.md", after.control_files())
+
+    def test_developer_copy_excludes_bdd_and_applies_only_allowed_changes(self):
+        after = self._resumed()
+        after.write("bdd-paths.json", '["features/steps"]', base=after.control)
+        after.write("bdd/fixtures/secret.txt", "secret fixture")
+        after.write(".agents/skills/demo/SKILL.md", "original skill")
+        after.write("src/remove.py", "remove me")
+        after.write("private-report.md", "secret", base=after.control)
+        after.review("bdd-hide")
+        copy = Path(after.review("developer-copy").stdout.strip())
+        control = Path(after.review("developer-control").stdout.strip())
+        self.assertFalse((control / "private-report.md").exists())
+        (control / "usage.json").write_text('{"tokens": 42}')
+        self.assertFalse((copy / ".git").exists())
+        self.assertFalse((copy / "bdd").exists())
+        self.assertFalse((copy / "features/steps/old_steps.py").exists())
+        self.assertFalse(list(copy.rglob("*.feature")))
+        self.assertEqual((copy / ".agents/skills/demo/SKILL.md").read_text(), "original skill")
+        (copy / "src/app.py").write_text("changed\n")
+        (copy / "src/remove.py").unlink()
+        (copy / "src/new.py").write_text("new\n")
+        (copy / ".agents/skills/demo/SKILL.md").write_text("altered")
+        (copy / "features/steps").mkdir(parents=True, exist_ok=True)
+        (copy / "features/steps/old_steps.py").write_text("altered")
+        after.review("developer-apply")
+        self.assertEqual((after.work / "src/app.py").read_text(), "changed\n")
+        self.assertFalse((after.work / "src/remove.py").exists())
+        self.assertEqual((after.work / "src/new.py").read_text(), "new\n")
+        self.assertEqual((after.work / "features/steps/old_steps.py").read_text(), STEPS)
+        self.assertEqual((after.work / ".agents/skills/demo/SKILL.md").read_text(), "original skill")
+        after.review("developer-cleanup")
+        self.assertFalse(copy.exists())
+        self.assertFalse(control.exists())
+        self.assertEqual(json.loads((after.control / "usage.json").read_text()), {"tokens": 42})
+        after.review("bdd-restore", "developer")
+
+    def test_developer_copy_does_not_transfer_gitignored_build_outputs(self):
+        after = self._resumed()
+        after.write(".gitignore", "target/\nbuild/\n")
+        after.write("target/tracked.rs", "before\n")
+        after.git("add", ".gitignore")
+        after.git("add", "-f", "target/tracked.rs")
+        after.git("commit", "-qm", "tracked fixture")
+        after.write("bdd-paths.json", '["features/steps"]', base=after.control)
+        copy = Path(after.review("developer-copy").stdout.strip())
+        (copy / "target/tracked.rs").write_text("after\n")
+        (copy / "target/debug").mkdir(parents=True)
+        (copy / "target/debug/object.o").write_bytes(b"object")
+        (copy / "target/debug/link").symlink_to("/nonexistent")
+        (copy / "build/classes").mkdir(parents=True)
+        (copy / "build/classes/Example.class").write_bytes(b"class")
+        (copy / "src/app.py").write_text("updated\n")
+        after.review("developer-apply")
+        self.assertEqual((after.work / "target/tracked.rs").read_text(), "after\n")
+        self.assertFalse((after.work / "target/debug").exists())
+        self.assertFalse((after.work / "build").exists())
+        self.assertEqual((after.work / "src/app.py").read_text(), "updated\n")
+        self.assertFalse((after.control / "guard.json").exists())
+        after.review("developer-cleanup")
+
+    def test_developer_copy_uses_updated_gitignore_rules(self):
+        after = self._resumed()
+        after.write(".gitignore", "old-build/\n")
+        after.git("add", ".gitignore")
+        after.git("commit", "-qm", "original ignore rules")
+        after.write("bdd-paths.json", '["features/steps"]', base=after.control)
+        copy = Path(after.review("developer-copy").stdout.strip())
+        (copy / ".gitignore").write_text("new-build/\n")
+        (copy / "new-build").mkdir()
+        (copy / "new-build/result.o").write_bytes(b"object")
+        (copy / "old-build").mkdir()
+        (copy / "old-build/source.c").write_text("source\n")
+        (copy / "nested/out").mkdir(parents=True)
+        (copy / "nested/.gitignore").write_text("out/\n")
+        (copy / "nested/out/cache.o").write_bytes(b"object")
+        after.review("developer-apply")
+        self.assertFalse((after.work / "new-build").exists())
+        self.assertEqual((after.work / "old-build/source.c").read_text(), "source\n")
+        self.assertEqual((after.work / ".gitignore").read_text(), "new-build/\n")
+        self.assertEqual((after.work / "nested/.gitignore").read_text(), "out/\n")
+        self.assertFalse((after.work / "nested/out").exists())
+        after.review("developer-cleanup")
 
     def test_tampering_after_approval_fails_the_step(self):
         job = self.job
@@ -252,6 +560,7 @@ class FactoryReviewTest(unittest.TestCase):
         after.review("bdd-restore", "qa")
         self.assertFalse((after.control / "guard.json").exists())
         after.review("bdd-hide")
+        after.git("checkout", "HEAD", "--", "features/existing.feature", "features/removed.feature")
         after.git("commit", "-qam", "qa")
         after.review("guard")
         guard = after.control / "guard.json"
@@ -494,6 +803,11 @@ FAKE_M_RUNNER = r"""#!/bin/sh
 # Подставной m-runner: агенты пишут файлы, как настоящие, и записывают, что им видно.
 [ "$1" = agent ] || exit 0
 name="$2"
+if [ "$name" = "${FAKE_FAIL_AGENT:-}" ]; then exit 42; fi
+# Архитектор находит противоречия в утверждённой спецификации.
+if [ "$name" = architect-plan ] && [ "${FAKE_PLAN_CONFLICTS:-0}" = 1 ]; then
+  echo "## C-1. AC-5 противоречит REQ-3: 59 дней вместо 60" > "$M_FACTORY_DIR/conflicts.md"; exit 0
+fi
 log="$FAKE_LOG"
 n=$(cat "$log/attempt" 2>/dev/null || echo 0)
 see() {
@@ -509,15 +823,28 @@ case "$name" in
   developer)
     n=$((n + 1)); echo "$n" > "$log/attempt"
     see developer
+    # Повторный запуск: реализация уже в ветке, разработчику нечего менять.
+    [ "${FAKE_DEV_NOOP:-0}" = 1 ] && exit 0
+    # Агент пишет допущения в корень репозитория, а не в control-каталог.
+    if [ "${FAKE_DEV_NOTES:-0}" = 1 ]; then echo "- Месяц берётся по UTC." > assumptions.md; fi
     mkdir -p src && echo "def login(): return 'token-$n'" > src/app.py
+    if [ "${FAKE_DEV_VENV:-0}" = 1 ]; then
+      mkdir -p .venv-qa/bin
+      ln -s /usr/bin/python3 .venv-qa/bin/python
+    fi
     # Агент пытается испортить сценарии и закоммитить их.
     if [ "$FAKE_DEV_TOUCHES_FEATURES" = 1 ]; then mkdir -p features; echo "Функционал: Взлом" > features/hack.feature; fi
     # Агент пытается ослабить реализацию BDD.
-    if [ "$FAKE_DEV_TOUCHES_STEPS" = 1 ]; then echo "# пусто" > features/steps/old_steps.py; fi
+    if [ "$FAKE_DEV_TOUCHES_STEPS" = 1 ]; then mkdir -p features/steps; echo "# пусто" > features/steps/old_steps.py; fi
     ;;
   qa)
     see qa
     mkdir -p tests && echo "# steps $n" > tests/steps_$n.py
+    if [ "${FAKE_QA_VENV:-0}" = 1 ]; then
+      mkdir -p .venv-qa/bin venv-test/bin
+      echo generated > .venv-qa/bin/tool
+      echo generated > venv-test/bin/tool
+    fi
     if [ "$n" = 1 ] && [ "$FAKE_FAIL_FIRST" = 1 ]; then
       printf 'echo "Функционал: Вход пользователя"\necho "  Сценарий: Пользователь входит с верным паролем"\necho "    Когда пользователь отправляет верный пароль на вход в систему"\necho "AssertionError: expected token, got None (src/app.py:1)"\nexit 1\n' > "$M_FACTORY_DIR/test-command.sh"
     else
@@ -575,14 +902,190 @@ class DevelopLoopTest(unittest.TestCase):
         proc = self.develop()
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         seen = self.seen("developer", 1)
-        self.assertIn("features: ./features/existing.feature ./features/removed.feature", seen)
+        self.assertIn("features: \n", seen)
         self.assertIn("grep-work: \n", seen)
         self.assertIn("grep-control: \n", seen)
         listing = seen.split("control:")[1].split("\n")[0].split()
-        self.assertEqual(sorted(listing), ["bdd-checksum", "bdd-commit", "bdd-paths.json", "implementation-plan.md", "requirements.md"])
+        self.assertEqual(sorted(listing), ["bdd-paths.json", "implementation-plan.md", "requirements.md"])
         qa = self.seen("qa", 1)
         self.assertIn("./features/login.feature", qa)
         self.assertIn("bdd-review.md", qa)
+
+    def test_qa_virtual_environments_are_not_committed(self):
+        proc = self.develop(FAKE_QA_VENV=1)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        files = run(["git", "ls-files"], self.job.work, self.job.env).stdout
+        self.assertNotIn(".venv-qa/", files)
+        self.assertNotIn("venv-test/", files)
+        self.assertTrue((self.job.work / ".venv-qa/bin/tool").exists())
+        self.assertTrue((self.job.work / "venv-test/bin/tool").exists())
+
+    def test_developer_virtual_environment_does_not_block_or_transfer(self):
+        proc = self.develop(FAKE_DEV_VENV=1)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse((self.job.work / ".venv-qa").exists())
+
+    def test_failed_developer_step_keeps_bdd_for_checkpoint_retry(self):
+        proc = self.develop(FAKE_FAIL_AGENT="developer")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertTrue((self.job.control / "bdd-bundle-1.b64").is_file())
+        after = self.job.pass_gate()
+        after.review("bdd-hide")
+        self.assertFalse((after.control / "bdd-bundle-1.b64").exists())
+        after.review("bdd-expose")
+        self.assertEqual((after.work / "features/login.feature").read_text(), LOGIN)
+        self.assertIn("верный пароль", (after.control / "bdd-review.md").read_text())
+
+    def test_failed_plan_keeps_bdd_for_checkpoint_retry(self):
+        self.job.review("bdd-checkpoint")
+        after = self.job.pass_gate()
+        after.env["FAKE_FAIL_AGENT"] = "architect-plan"
+        proc = run(["sh", str(SCRIPTS / "plan.sh")], after.work, after.env, check=False)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertTrue((after.control / "bdd-bundle-1.b64").is_file())
+        retry = after.pass_gate()
+        retry.review("bdd-resume")
+        retry.review("bdd-expose")
+        self.assertEqual((retry.work / "features/login.feature").read_text(), LOGIN)
+
+    def test_contradictions_the_architect_finds_send_the_job_back_to_the_analyst(self):
+        self.job.review("bdd-checkpoint")
+        after = self.job.pass_gate()
+        after.env["FAKE_PLAN_CONFLICTS"] = "1"
+        after.write("rework.json", '{"step":"stale","reason":"old"}', base=after.control)
+        proc = run(["sh", str(SCRIPTS / "plan.sh")], after.work, after.env, check=False)
+        self.assertNotEqual(proc.returncode, 0)
+        rework = json.loads((after.control / "rework.json").read_text())
+        self.assertEqual(rework["step"], "spec")
+        self.assertIn("AC-5 противоречит REQ-3", rework["reason"])
+        self.assertIn("возвращается аналитику", (after.control / "result.md").read_text())
+        self.assertTrue((after.control / "bdd-bundle-1.b64").is_file(), "чекпоинт для возврата сохраняет сценарии")
+
+    def test_a_plan_without_contradictions_asks_for_no_rework(self):
+        self.job.review("bdd-checkpoint")
+        after = self.job.pass_gate()
+        after.write("rework.json", '{"step":"spec","reason":"old"}', base=after.control)
+        after.env["FAKE_FAIL_AGENT"] = "architect-plan"
+        run(["sh", str(SCRIPTS / "plan.sh")], after.work, after.env, check=False)
+        self.assertFalse((after.control / "rework.json").exists(), "старый запрос возврата не переживает новый план")
+
+    def test_assumptions_a_developer_writes_into_the_repository_reach_the_control_directory_not_the_branch(self):
+        self.job.write("assumptions.md", "- Архитектор: путь /api/month.\n", base=self.job.control)
+        proc = self.develop(FAKE_DEV_NOTES=1)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse((self.job.work / "assumptions.md").exists())
+        for commit in self.job.git("log", "--format=%H", "main..HEAD").stdout.split():
+            self.assertNotIn("assumptions.md", self.job.git("show", "--name-only", "--format=", commit).stdout)
+        notes = (self.job.control / "assumptions.md").read_text()
+        self.assertIn("- Архитектор: путь /api/month.", notes)
+        self.assertIn("- Месяц берётся по UTC.", notes)
+
+    def test_a_rerun_verifies_work_already_on_the_branch_when_the_developer_changes_nothing(self):
+        self.job.write("src/app.py", "def login(): return 'token-earlier-run'\n")
+        self.job.git("add", "src/app.py")
+        self.job.git("commit", "-qm", "feat: попытка 1")
+        proc = self.develop(FAKE_DEV_NOOP=1)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("утверждено с попытки 1", proc.stdout)
+        self.assertIn("проверяется работа, уже лежащая в ветке", (self.job.control / "iterations.md").read_text())
+        self.assertEqual(json.loads((self.job.control / "review.json").read_text())["verdict"], "accepted")
+
+    def test_a_developer_who_changes_nothing_on_a_fresh_branch_is_told_so(self):
+        proc = self.develop(FAKE_DEV_NOOP=1)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("нет утверждения после попыток: 3", proc.stdout)
+        self.assertNotIn("коммит QA", (self.job.control / "iterations.md").read_text())
+        self.assertNotIn("feat: попытка", self.job.git("log", "--format=%s", "main..HEAD").stdout)
+
+    def test_isolated_developer_gets_only_the_harness_credentials_the_runner_has(self):
+        bin_dir = Path(self.tmp.name) / "run/bin"
+        calls = Path(self.tmp.name) / "sudo-calls"
+        sudo = bin_dir / "sudo"
+        # Подставной sudo записывает аргументы и останавливает шаг на запуске агента.
+        sudo.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{calls}"\necho --- >> "{calls}"\n'
+                        'case " $* " in *" agent developer "*) exit 42 ;; esac\nexit 0\n')
+        sudo.chmod(0o755)
+        (bin_dir / "setfacl").write_text("#!/bin/sh\nexit 0\n")
+        (bin_dir / "setfacl").chmod(0o755)
+        self.job.env["M_FACTORY_DEVELOPER_USER"] = "nobody"
+        for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
+            self.job.env.pop(name, None)
+        self.job.env["CLAUDE_CODE_OAUTH_TOKEN"] = "oat-secret"
+        self.job.env["OPENAI_API_KEY"] = ""
+        proc = self.develop()
+        self.assertEqual(proc.returncode, 42, proc.stdout + proc.stderr)
+        agent_call = next(c for c in calls.read_text().split("---\n") if "agent\ndeveloper\n" in c).splitlines()
+        self.assertIn("-i", agent_call)
+        self.assertIn("CLAUDE_CODE_OAUTH_TOKEN=oat-secret", agent_call)
+        self.assertIn("OPENAI_API_KEY=", agent_call, "заданная пустой переменная передаётся как есть")
+        self.assertFalse([a for a in agent_call if a.startswith(("ANTHROPIC_API_KEY=", "GEMINI_API_KEY="))],
+                         "переменные, которых нет у раннера, не появляются")
+        self.assertFalse([a for a in agent_call if a.startswith(("GITEA_TOKEN=", "GITHUB_TOKEN="))])
+
+    @unittest.skipUnless(os.environ.get("M_FACTORY_TEST_DEVELOPER_USER"), "requires a configured separate developer user")
+    def test_isolated_developer_and_qa_loop(self):
+        user = os.environ["M_FACTORY_TEST_DEVELOPER_USER"]
+        self.job.env["M_FACTORY_DEVELOPER_USER"] = user
+        # Реальный workspace раннера закрыт для разработчика (umask 077).
+        self.job.work.chmod(0o700)
+        self.job.write("agents/developer.md", "---\nharness: codex\ncommand: ./src/fake-codex.sh\n---\nImplement.\n", base=self.job.control)
+        self.job.write("prompt.md", "Implement the requirement.\n", base=self.job.control)
+        self.job.write(".gitignore", "native-c/build/\nnative-cpp/build/\nrust/target/\njava/build/\ngo/.cache/\n")
+        self.job.write("src/fake-codex.sh", f'''#!/bin/sh
+set -eu
+test "$(id -un)" = '{user}'
+test ! -e .git
+test ! -e bdd
+test ! -e features/steps/old_steps.py
+test ! -r /home/m-runner/.m-factory/runner.token
+mkdir -p src/__pycache__ tests/__pycache__
+chmod 0700 src/__pycache__ tests/__pycache__
+printf 'cache' > src/__pycache__/module.pyc
+printf 'cache' > tests/__pycache__/test_module.pyc
+chmod 0600 src/__pycache__/module.pyc tests/__pycache__/test_module.pyc
+mkdir -p native-c/build native-cpp/build rust/target/debug java/build/classes go/.cache/go-build
+chmod 0700 native-c/build native-cpp/build rust/target/debug java/build/classes go/.cache/go-build
+printf object > native-c/build/main.o
+printf object > native-cpp/build/main.o
+printf object > rust/target/debug/main.o
+printf bytecode > java/build/classes/Main.class
+printf cache > go/.cache/go-build/cache-entry
+chmod 0600 native-c/build/main.o native-cpp/build/main.o rust/target/debug/main.o java/build/classes/Main.class go/.cache/go-build/cache-entry
+printf 'int main(void) {{ return 0; }}\\n' > src/main.c
+printf 'int main() {{ return 0; }}\\n' > src/main.cpp
+printf 'fn main() {{}}\\n' > src/main.rs
+printf 'class Main {{}}\\n' > src/Main.java
+printf 'package main\\n' > src/main.go
+printf 'def login(): return "token"\\n' > src/app.py
+printf '%s\\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}'
+''')
+        (self.job.work / "src/fake-codex.sh").chmod(0o755)
+        proc = self.develop()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(json.loads((self.job.control / "review.json").read_text())["verdict"], "accepted")
+        self.assertIn("token", (self.job.work / "src/app.py").read_text())
+        for name in ("main.c", "main.cpp", "main.rs", "Main.java", "main.go"):
+            self.assertTrue((self.job.work / "src" / name).is_file(), name)
+        for name in ("native-c/build", "native-cpp/build", "rust/target", "java/build", "go/.cache"):
+            self.assertFalse((self.job.work / name).exists(), name)
+        self.assertEqual((self.job.work / "features/steps/old_steps.py").read_text(), STEPS)
+
+    @unittest.skipUnless(os.environ.get("M_FACTORY_TEST_DEVELOPER_USER"), "requires a configured separate developer user")
+    def test_failed_isolated_developer_can_resume_with_bdd(self):
+        self.job.env["M_FACTORY_DEVELOPER_USER"] = os.environ["M_FACTORY_TEST_DEVELOPER_USER"]
+        self.job.work.chmod(0o700)
+        self.job.write("agents/developer.md", "---\nharness: codex\ncommand: ./src/fake-codex.sh\n---\nImplement.\n", base=self.job.control)
+        self.job.write("prompt.md", "Implement the requirement.\n", base=self.job.control)
+        self.job.write("src/fake-codex.sh", "#!/bin/sh\nexit 42\n")
+        (self.job.work / "src/fake-codex.sh").chmod(0o755)
+        proc = self.develop()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertTrue((self.job.control / "bdd-bundle-1.b64").is_file())
+        after = self.job.pass_gate()
+        after.review("bdd-hide")
+        self.assertFalse((after.control / "bdd-bundle-1.b64").exists())
+        after.review("bdd-expose")
+        self.assertEqual((after.work / "features/login.feature").read_text(), LOGIN)
 
     def test_scenarios_reach_the_branch_only_in_the_final_commit(self):
         proc = self.develop()
@@ -601,7 +1104,7 @@ class DevelopLoopTest(unittest.TestCase):
         proc = self.develop(FAKE_FAIL_FIRST=1)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         second = self.seen("developer", 2)
-        self.assertIn("features: ./features/existing.feature ./features/removed.feature", second)
+        self.assertIn("features: \n", second)
         self.assertIn("grep-work: \n", second)
         feedback = second.split("feedback: ")[1]
         self.assertIn("AssertionError: expected token, got None", feedback)
@@ -666,3 +1169,92 @@ class DevelopLoopTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SyncTest(unittest.TestCase):
+    """Шаг sync: базовая ветка ушла вперёд, пока шла задача."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+                    "GIT_COMMITTER_EMAIL": "t@t", "M_FACTORY_BASE_BRANCH": "main", "M_FACTORY_BASE_REF": "origin/main",
+                    "PATH": f"{SCRIPTS}:{root / 'bin'}:{os.environ['PATH']}"}
+        self.origin, self.work, self.other = root / "origin.git", root / "work", root / "other"
+        self.control = root / "control"
+        self.control.mkdir()
+        self.env["M_FACTORY_DIR"] = str(self.control)
+        (root / "bin").mkdir()
+        fake = root / "bin/m-runner"
+        # Агент resolve оставляет обе стороны или, с FAKE_RESOLVE=keep, ничего не делает.
+        fake.write_text('#!/bin/sh\n[ "$1" = agent ] && [ "$2" = resolve ] || exit 0\n'
+                        'echo resolve >> "$M_FACTORY_DIR/agents.log"\n'
+                        '[ "${FAKE_RESOLVE:-both}" = keep ] && exit 0\n'
+                        'printf "base\\nmonth\\nseason\\n" > app.txt\n')
+        fake.chmod(0o755)
+        run(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)], root, self.env)
+        run(["git", "clone", "-q", str(self.origin), str(self.other)], root, self.env)
+        (self.other / "app.txt").write_text("base\n")
+        self.git(self.other, "add", "-A")
+        self.git(self.other, "commit", "-qm", "base")
+        self.git(self.other, "push", "-q", "origin", "HEAD:main")
+        run(["git", "clone", "-q", str(self.origin), str(self.work)], root, self.env)
+        self.git(self.work, "switch", "-q", "-c", "m-factory/t_1")
+
+    def git(self, where, *args):
+        return run(["git", *args], where, self.env)
+
+    def task_change(self, text="base\nseason\n"):
+        (self.work / "app.txt").write_text(text)
+        self.git(self.work, "commit", "-qam", "feat: season")
+
+    def base_moves(self, path="app.txt", text="base\nmonth\n"):
+        (self.other / path).write_text(text)
+        self.git(self.other, "add", "-A")
+        self.git(self.other, "commit", "-qm", "feat: month")
+        self.git(self.other, "push", "-q", "origin", "HEAD:main")
+
+    def sync(self, **env):
+        return run(["sh", str(SCRIPTS / "sync.sh")], self.work, {**self.env, **env}, check=False)
+
+    def test_nothing_to_do_when_the_base_has_not_moved(self):
+        self.task_change()
+        proc = self.sync()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("уже содержит", proc.stdout)
+
+    def test_a_base_change_in_other_files_merges_without_the_agent(self):
+        self.task_change()
+        self.base_moves("other.txt", "month\n")
+        proc = self.sync()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue((self.work / "other.txt").is_file())
+        self.assertFalse((self.control / "agents.log").exists())
+
+    def test_a_conflict_is_resolved_keeping_both_sides_and_committed(self):
+        self.task_change()
+        self.base_moves()
+        (self.control / "test-command.sh").write_text("grep -q month app.txt && grep -q season app.txt\n")
+        proc = self.sync()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual((self.work / "app.txt").read_text(), "base\nmonth\nseason\n")
+        parents = self.git(self.work, "log", "-1", "--format=%P").stdout.split()
+        self.assertEqual(len(parents), 2, "коммит merge")
+        self.assertEqual(self.git(self.work, "status", "--porcelain").stdout.strip(), "")
+        self.assertIn("app.txt", (self.control / "merge-conflicts.txt").read_text())
+
+    def test_leftover_conflict_markers_stop_the_step(self):
+        self.task_change()
+        self.base_moves()
+        proc = self.sync(FAKE_RESOLVE="keep")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("маркеры конфликта", proc.stderr)
+
+    def test_failing_tests_after_the_merge_stop_the_step(self):
+        self.task_change()
+        self.base_moves("other.txt", "month\n")
+        (self.control / "test-command.sh").write_text("echo 'AssertionError: broken'; exit 1\n")
+        proc = self.sync()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("тесты падают", proc.stderr)

@@ -25,9 +25,14 @@ WORKDIR /src
 # code changes. go.work lists controlplane and e2e, so their go.mod files come too.
 COPY go.work go.work.sum* ./
 COPY shared/go.mod shared/go.sum shared/
+# The go.mod replace of ../testkit needs this go.mod before go mod download;
+# testkit uses only the standard library, so it has no go.sum.
+COPY testkit/go.mod testkit/
 COPY controlplane/go.mod controlplane/go.sum controlplane/
 COPY runner/go.mod runner/go.sum runner/
 COPY e2e/go.mod e2e/go.sum e2e/
+# go.work lists it, so its go.mod and go.sum come too.
+COPY bdd/go.mod bdd/go.sum bdd/
 RUN for module in shared runner; do (cd "$module" && GOWORK=off go mod download); done
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath \

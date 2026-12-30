@@ -508,3 +508,38 @@ func TestAFailureAfterAGateKeepsTheFilesTheGateKept(t *testing.T) {
 		t.Fatalf("retry = %+v", done)
 	}
 }
+
+// A failed step that asks to send the job back to an earlier step reports the
+// request with its checkpoint; one that leaves an invalid request, or fails
+// before checkout so no checkpoint exists, reports none.
+func TestFailedStepReportsItsReworkRequestWithTheCheckpoint(t *testing.T) {
+	bare := initBareRemote(t)
+	ask := `printf '{"step":"spec","reason":"AC-5 contradicts REQ-3."}' > "$M_FACTORY_DIR/rework.json"; exit 1`
+	res, _ := run(t, stepsRequest(
+		protocol.Step{Name: "checkout", Run: checkoutScript(bare)},
+		protocol.Step{Name: "spec", Run: "true"},
+		protocol.Step{Name: "plan", Run: ask},
+	))
+	if res.State != StateFailed || res.Checkpoint == nil {
+		t.Fatalf("res = %+v", res)
+	}
+	if res.Rework == nil || res.Rework.Step != "spec" || res.Rework.Reason != "AC-5 contradicts REQ-3." {
+		t.Fatalf("rework = %+v", res.Rework)
+	}
+
+	invalid, _ := run(t, stepsRequest(
+		protocol.Step{Name: "checkout", Run: checkoutScript(bare)},
+		protocol.Step{Name: "plan", Run: `printf '{"step":"spec"}' > "$M_FACTORY_DIR/rework.json"; exit 1`},
+	))
+	if invalid.State != StateFailed || invalid.Rework != nil {
+		t.Fatalf("a request without a reason must be ignored: %+v", invalid.Rework)
+	}
+
+	succeeded, _ := run(t, stepsRequest(
+		protocol.Step{Name: "checkout", Run: checkoutScript(bare)},
+		protocol.Step{Name: "plan", Run: `printf '{"step":"spec","reason":"x"}' > "$M_FACTORY_DIR/rework.json"`},
+	))
+	if succeeded.Rework != nil {
+		t.Fatalf("a step that succeeds sends nothing back: %+v", succeeded.Rework)
+	}
+}
